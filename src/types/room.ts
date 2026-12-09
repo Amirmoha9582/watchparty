@@ -1,0 +1,70 @@
+export type Role = 'host' | 'guest';
+
+export interface Participant {
+  id: string;
+  name: string;
+  role: Role;
+  joinedAt: number;
+  videoReady: boolean;
+}
+
+export type MessageKind = 'chat' | 'emoji' | 'system';
+
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderRole: Role;
+  text: string;
+  timestamp: number;
+  kind: MessageKind;
+}
+
+export interface VideoSource {
+  mode: 'url' | 'local';
+  url?: string;
+  fileName?: string;
+  title?: string;
+  updatedAt: number;
+}
+
+export interface SubtitleCue {
+  id: number;
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface SubtitlePayload {
+  fileName: string;
+  rawText: string;
+  updatedAt: number;
+}
+
+export interface SubtitleSettings {
+  enabled: boolean;
+  fontSize: number;
+  color: string;
+  bgOpacity: number;
+  bottomOffset: number;
+  offsetSeconds: number;
+  rtl: boolean;
+}
+
+export type VideoFitMode = 'contain' | 'cover' | 'zoom125' | 'zoom150' | 'zoom175';
+
+export interface PlaybackPayload {
+  action: 'play' | 'pause' | 'seek' | 'sync_state';
+  isPlaying: boolean;
+  currentTime: number;
+  sentAt: number;
+  actorId: string;
+  actorName: string;
+}
+
+export interface RoomJoinConfig {
+  roomCode: string;
+  roomTitle: string;
+  userName: string;
+  role: Role;
+}
