@@ -4,6 +4,7 @@ import {
   BellOff,
   Captions,
   Film,
+  Loader2,
   Maximize2,
   MessageCircle,
   Minimize2,
@@ -49,6 +50,7 @@ interface FloatingToast {
 }
 
 interface VideoPlayerProps {
+  roomTitle: string;
   source: VideoSource | null;
   localObjectUrl: string | null;
   cues: SubtitleCue[];
@@ -64,19 +66,21 @@ interface VideoPlayerProps {
   onVideoReadyChange: (ready: boolean) => void;
   onOpenSourceModal: () => void;
   onOpenSubtitleModal: () => void;
+  onToggleSubtitles: () => void;
   onSendChat: (text: string, kind: 'chat' | 'emoji') => void;
 }
 
-const FIT_MODES: { mode: VideoFitMode; label: string }[] = [
-  { mode: 'contain', label: 'کامل' },
-  { mode: 'cover', label: 'پرکردن' },
-  { mode: 'zoom125', label: '۱.۲۵×' },
-  { mode: 'zoom150', label: '۱.۵×' },
-  { mode: 'zoom175', label: '۱.۷۵×' },
+const FIT_MODES: { mode: VideoFitMode; label: string; notice: string }[] = [
+  { mode: 'contain', label: 'کامل', notice: 'نمایش کامل کادر' },
+  { mode: 'cover', label: 'پرکردن', notice: 'پر کردن صفحه' },
+  { mode: 'zoom125', label: '۱.۲۵×', notice: 'بزرگنمایی ۱.۲۵×' },
+  { mode: 'zoom150', label: '۱.۵×', notice: 'بزرگنمایی ۱.۵×' },
+  { mode: 'zoom175', label: '۱.۷۵×', notice: 'بزرگنمایی ۱.۷۵×' },
 ];
 
 export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function VideoPlayer(
   {
+    roomTitle,
     source,
     localObjectUrl,
     cues,
@@ -88,6 +92,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     onVideoReadyChange,
     onOpenSourceModal,
     onOpenSubtitleModal,
+    onToggleSubtitles,
     onSendChat,
   },
   ref,
@@ -96,6 +101,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const controlsTimerRef = useRef<number | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
   const lastTapRef = useRef<{ time: number; side: 'left' | 'right' | 'center' }>({
     time: 0,
     side: 'center',
@@ -103,6 +109,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
   const isSeekingRef = useRef(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [isMuted, setIsMuted] = useState(false);
@@ -116,12 +123,22 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
   const [unreadInFullscreen, setUnreadInFullscreen] = useState(0);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
-  const [seekFeedback, setSeekFeedback] = useState<string | null>(null);
+  const [centerFeedback, setCenterFeedback] = useState<string | null>(null);
   const [isLandscapeViewport, setIsLandscapeViewport] = useState(false);
 
   const prevMsgCountRef = useRef(messages.length);
   const isImmersive = isNativeFullscreen || isTheaterFullscreen;
   const activeFit = FIT_MODES[fitIndex];
+
+  const triggerCenterFeedback = useCallback((label: string) => {
+    setCenterFeedback(label);
+    if (feedbackTimerRef.current !== null) {
+      clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setCenterFeedback(null);
+    }, 1000);
+  }, []);
 
   // Track mobile landscape viewport automatically
   useEffect(() => {
@@ -212,6 +229,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
     setVideoError(null);
     setAutoplayBlocked(false);
+    setIsBuffering(false);
     setCurrentTime(0);
     setDuration(0);
     setIsPlaying(false);
@@ -281,7 +299,6 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
         const video = videoRef.current;
         if (!video) return;
 
-        // Compensate network latency slightly if currently playing
         const elapsedSec = payload.isPlaying
           ? Math.max(0, (Date.now() - payload.sentAt) / 1000)
           : 0;
@@ -320,7 +337,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     [],
   );
 
-  const handleTogglePlay = () => {
+  const handleTogglePlay = useCallback(() => {
     const video = videoRef.current;
     if (!video || !resolvedSrc) return;
     setAutoplayBlocked(false);
@@ -341,19 +358,21 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       onLocalPlaybackAction('pause', false, video.currentTime);
     }
     scheduleControlsHide();
-  };
+  }, [onLocalPlaybackAction, resolvedSrc, scheduleControlsHide]);
 
-  const handleSeekBy = (delta: number) => {
-    const video = videoRef.current;
-    if (!video || !resolvedSrc) return;
-    const next = Math.max(0, Math.min(video.duration || Infinity, video.currentTime + delta));
-    video.currentTime = next;
-    setCurrentTime(next);
-    setSeekFeedback(delta > 0 ? `+${delta} ثانیه` : `${delta} ثانیه`);
-    window.setTimeout(() => setSeekFeedback(null), 900);
-    onLocalPlaybackAction('seek', !video.paused, next);
-    scheduleControlsHide();
-  };
+  const handleSeekBy = useCallback(
+    (delta: number) => {
+      const video = videoRef.current;
+      if (!video || !resolvedSrc) return;
+      const next = Math.max(0, Math.min(video.duration || Infinity, video.currentTime + delta));
+      video.currentTime = next;
+      setCurrentTime(next);
+      triggerCenterFeedback(delta > 0 ? `+${delta} ثانیه` : `${delta} ثانیه`);
+      onLocalPlaybackAction('seek', !video.paused, next);
+      scheduleControlsHide();
+    },
+    [onLocalPlaybackAction, resolvedSrc, scheduleControlsHide, triggerCenterFeedback],
+  );
 
   const handleRangeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const next = Number(e.target.value);
@@ -371,20 +390,22 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     scheduleControlsHide();
   };
 
-  const handleToggleMute = () => {
+  const handleToggleMute = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
     video.muted = !video.muted;
     setIsMuted(video.muted);
     scheduleControlsHide();
-  };
+  }, [scheduleControlsHide]);
 
   const handleCycleFit = () => {
-    setFitIndex((i) => (i + 1) % FIT_MODES.length);
+    const nextIndex = (fitIndex + 1) % FIT_MODES.length;
+    setFitIndex(nextIndex);
+    triggerCenterFeedback(FIT_MODES[nextIndex].notice);
     scheduleControlsHide();
   };
 
-  const handleToggleFullscreen = async () => {
+  const handleToggleFullscreen = useCallback(async () => {
     const el = containerRef.current;
     if (!el) return;
 
@@ -416,7 +437,6 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       } else {
         setIsTheaterFullscreen(true);
       }
-      // Attempt landscape orientation lock on mobile browsers that allow it
       try {
         const orientation = screen.orientation as ScreenOrientation & {
           lock?: (mode: string) => Promise<void>;
@@ -426,10 +446,73 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
         // iOS & desktop browsers ignore orientation lock safely
       }
     } catch {
-      // Fallback to Theater Fullscreen (works cleanly on iOS Safari)
       setIsTheaterFullscreen(true);
     }
-  };
+  }, [isNativeFullscreen, isTheaterFullscreen]);
+
+  // Desktop keyboard shortcuts (Space/K, Left/Right, F, M, C)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (!resolvedSrc) return;
+
+      switch (e.key) {
+        case ' ':
+        case 'k':
+        case 'K':
+          e.preventDefault();
+          handleTogglePlay();
+          break;
+        case 'ArrowRight':
+          e.preventDefault();
+          handleSeekBy(5);
+          break;
+        case 'ArrowLeft':
+          e.preventDefault();
+          handleSeekBy(-5);
+          break;
+        case 'f':
+        case 'F':
+          e.preventDefault();
+          handleToggleFullscreen();
+          break;
+        case 'm':
+        case 'M':
+          e.preventDefault();
+          handleToggleMute();
+          break;
+        case 'c':
+        case 'C':
+          e.preventDefault();
+          onToggleSubtitles();
+          triggerCenterFeedback(
+            subtitleSettings.enabled ? 'زیرنویس خاموش شد' : 'زیرنویس روشن شد',
+          );
+          break;
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    handleSeekBy,
+    handleToggleFullscreen,
+    handleToggleMute,
+    handleTogglePlay,
+    onToggleSubtitles,
+    resolvedSrc,
+    subtitleSettings.enabled,
+    triggerCenterFeedback,
+  ]);
 
   // Double-tap left/right on mobile to skip -10s / +10s
   const handleStageTap = (e: React.MouseEvent<HTMLElement>) => {
@@ -445,7 +528,6 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       lastTapRef.current.side === side &&
       now - lastTapRef.current.time < 300
     ) {
-      // Note: In RTL/LTR physical left = -10s (rewind), physical right = +10s (forward)
       handleSeekBy(side === 'right' ? 10 : -10);
       lastTapRef.current = { time: 0, side: 'center' };
       return;
@@ -479,6 +561,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     }
   }, [activeFit.mode]);
 
+  const controlsVisible = Boolean(resolvedSrc) && (showControls || !isPlaying);
+
   return (
     <div
       ref={containerRef}
@@ -498,6 +582,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
         onClick={handleStageTap}
         onLoadedMetadata={(e) => {
           setDuration(e.currentTarget.duration || 0);
+          setIsBuffering(false);
           onVideoReadyChange(true);
         }}
         onTimeUpdate={(e) => {
@@ -505,9 +590,20 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
             setCurrentTime(e.currentTarget.currentTime);
           }
         }}
+        onWaiting={() => setIsBuffering(true)}
+        onSeeking={() => setIsBuffering(true)}
+        onCanPlay={() => setIsBuffering(false)}
+        onPlaying={() => {
+          setIsBuffering(false);
+          setIsPlaying(true);
+        }}
         onPlay={() => setIsPlaying(true)}
-        onPause={() => setIsPlaying(false)}
+        onPause={() => {
+          setIsBuffering(false);
+          setIsPlaying(false);
+        }}
         onError={() => {
+          setIsBuffering(false);
           if (resolvedSrc) {
             setVideoError(
               'پخش این فایل ویدیو در مرورگر ممکن نشد (ممکن است فرمت صدا/تصویر پشتیبانی نشود یا لینک منقضی/بسته باشد).',
@@ -516,6 +612,15 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
         }}
         className={`w-full h-full transition-transform duration-200 ${videoTransformClass}`}
       />
+
+      {/* Buffering Spinner */}
+      {isBuffering && resolvedSrc && !videoError && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+          <div className="w-12 h-12 rounded-full bg-black/60 backdrop-blur-md flex items-center justify-center border border-white/10">
+            <Loader2 className="w-6 h-6 text-rose-400 animate-spin" />
+          </div>
+        </div>
+      )}
 
       {/* Empty State when no video selected yet */}
       {!resolvedSrc && (
@@ -555,7 +660,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
       {/* Video Error Banner */}
       {videoError && (
-        <div className="absolute inset-0 z-20 bg-black/85 flex flex-col items-center justify-center p-5 text-center gap-3">
+        <div className="absolute inset-0 z-20 bg-black/85 flex flex-col items-center justify-center p-4 text-center gap-3">
           <p className="text-xs sm:text-sm text-rose-300 max-w-md leading-relaxed">
             {videoError}
           </p>
@@ -585,10 +690,10 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
         </button>
       )}
 
-      {/* Double-tap Seek Feedback */}
-      {seekFeedback && (
+      {/* Center Action / Seek Feedback */}
+      {centerFeedback && (
         <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 px-4 py-2 rounded-full bg-black/75 border border-white/15 text-xs sm:text-sm font-bold text-white">
-          {seekFeedback}
+          {centerFeedback}
         </div>
       )}
 
@@ -599,9 +704,27 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
         </div>
       )}
 
+      {/* Immersive Top Title Bar (only in Fullscreen / Landscape when controls visible) */}
+      {(isImmersive || isLandscapeViewport) && controlsVisible && (
+        <div className="absolute inset-x-0 top-0 z-20 bg-gradient-to-b from-black/80 to-transparent px-4 py-2.5 flex items-center justify-between gap-3 pointer-events-none">
+          <div className="text-xs sm:text-sm font-bold text-white truncate">
+            {source?.title || roomTitle}
+          </div>
+          {isImmersive && (
+            <button
+              type="button"
+              onClick={handleToggleFullscreen}
+              className="pointer-events-auto px-2.5 py-1 rounded-lg bg-black/50 border border-white/15 text-[11px] text-zinc-200 hover:bg-black/75"
+            >
+              بازگشت
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Non-Intrusive Floating Chat Toasts (Only in Fullscreen / Landscape) */}
       {(isImmersive || isLandscapeViewport) && toasts.length > 0 && !drawerOpen && (
-        <div className="pointer-events-none absolute top-3 left-3 z-20 flex flex-col items-start gap-1.5 max-w-[260px]">
+        <div className="pointer-events-none absolute top-11 left-3 z-20 flex flex-col items-start gap-1.5 max-w-[260px]">
           {toasts.map((toast) => (
             <div
               key={toast.id}
@@ -628,7 +751,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       {activeCue && (
         <div
           style={{
-            bottom: `${subtitleSettings.bottomOffset + (resolvedSrc && (showControls || !isPlaying) ? 58 : 0)}px`,
+            bottom: `${subtitleSettings.bottomOffset + (controlsVisible ? 62 : 0)}px`,
           }}
           className="pointer-events-none absolute inset-x-3 z-10 flex justify-center transition-all duration-150"
         >
@@ -639,7 +762,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
               color: subtitleSettings.color,
               backgroundColor: `rgba(0, 0, 0, ${subtitleSettings.bgOpacity})`,
               textShadow:
-                subtitleSettings.bgOpacity < 0.2
+                subtitleSettings.bgOpacity < 0.25
                   ? '0 2px 6px rgba(0,0,0,0.95), 0 0 3px rgba(0,0,0,1)'
                   : 'none',
             }}
@@ -652,179 +775,183 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
       {/* Custom Touch-Friendly Controls Overlay */}
       {resolvedSrc && (
-      <div
-        className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/60 to-transparent pt-6 sm:pt-10 pb-2 px-2.5 sm:px-3 transition-opacity duration-200 ${
-          showControls || !isPlaying ? 'opacity-100' : 'opacity-0 pointer-events-none'
-        }`}
-      >
-        {/* Seek Bar */}
-        <div className="flex items-center gap-2 mb-2" dir="ltr">
-          <span className="text-[10px] sm:text-xs font-mono text-zinc-200 min-w-[42px]">
-            {formatTime(currentTime)}
-          </span>
-          <input
-            type="range"
-            min={0}
-            max={duration || 100}
-            step={0.5}
-            value={Math.min(currentTime, duration || 100)}
-            disabled={!resolvedSrc}
-            onMouseDown={() => {
-              isSeekingRef.current = true;
-            }}
-            onTouchStart={() => {
-              isSeekingRef.current = true;
-            }}
-            onChange={handleRangeChange}
-            onMouseUp={handleRangeCommit}
-            onTouchEnd={handleRangeCommit}
-            className="flex-1 h-1.5 accent-rose-500 cursor-pointer"
-          />
-          <span className="text-[10px] sm:text-xs font-mono text-zinc-400 min-w-[42px] text-right">
-            {formatTime(duration)}
-          </span>
-        </div>
-
-        {/* Action Buttons Row */}
-        <div className="flex items-center justify-between gap-1.5">
-          {/* Right group in RTL: Play/Pause, -10/+10, Mute */}
-          <div className="flex items-center gap-1 sm:gap-1.5">
-            <button
-              type="button"
-              onClick={handleTogglePlay}
-              disabled={!resolvedSrc}
-              className="w-9 h-9 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white flex items-center justify-center transition active:scale-95"
-              title={isPlaying ? 'توقف' : 'پخش'}
-            >
-              {isPlaying ? (
-                <Pause className="w-4 h-4 fill-current" />
-              ) : (
-                <Play className="w-4 h-4 fill-current mr-0.5" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleSeekBy(-10)}
-              disabled={!resolvedSrc}
-              className="px-2 h-8 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-40 text-[11px] font-mono text-white transition"
-              title="۱۰ ثانیه عقب"
-            >
-              -10s
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleSeekBy(10)}
-              disabled={!resolvedSrc}
-              className="px-2 h-8 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-40 text-[11px] font-mono text-white transition"
-              title="۱۰ ثانیه جلو"
-            >
-              +10s
-            </button>
-
-            <button
-              type="button"
-              onClick={handleToggleMute}
-              className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-100 flex items-center justify-center transition"
-              title={isMuted ? 'وصل صدا' : 'بی‌صدا'}
-            >
-              {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-            </button>
+        <div
+          className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/65 to-transparent pt-6 sm:pt-10 pb-2 px-2.5 sm:px-3 transition-opacity duration-200 ${
+            controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          }`}
+        >
+          {/* Seek Bar with generous touch padding */}
+          <div className="flex items-center gap-2 mb-1" dir="ltr">
+            <span className="text-[10px] sm:text-xs font-mono text-zinc-200 min-w-[40px]">
+              {formatTime(currentTime)}
+            </span>
+            <div className="flex-1 py-2 flex items-center">
+              <input
+                type="range"
+                aria-label="موقعیت زمانی فیلم"
+                min={0}
+                max={duration || 100}
+                step={0.5}
+                value={Math.min(currentTime, duration || 100)}
+                onMouseDown={() => {
+                  isSeekingRef.current = true;
+                }}
+                onTouchStart={() => {
+                  isSeekingRef.current = true;
+                }}
+                onChange={handleRangeChange}
+                onMouseUp={handleRangeCommit}
+                onTouchEnd={handleRangeCommit}
+                className="w-full h-1.5 accent-rose-500 cursor-pointer"
+              />
+            </div>
+            <span className="text-[10px] sm:text-xs font-mono text-zinc-400 min-w-[40px] text-right">
+              {formatTime(duration)}
+            </span>
           </div>
 
-          {/* Left group in RTL: Source, Subtitle, Zoom, Toast Toggle, Chat Drawer, Fullscreen/Rotate */}
-          <div className="flex items-center gap-1 sm:gap-1.5">
-            <button
-              type="button"
-              onClick={onOpenSourceModal}
-              className="h-8 px-2 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] text-zinc-100 flex items-center gap-1 transition"
-              title="تغییر منبع فیلم"
-            >
-              <Settings2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">فیلم</span>
-            </button>
+          {/* Action Buttons Row */}
+          <div className="flex items-center justify-between gap-1">
+            {/* Right group in RTL: Play/Pause, -10/+10, Mute */}
+            <div className="flex items-center gap-1 sm:gap-1.5">
+              <button
+                type="button"
+                onClick={handleTogglePlay}
+                className="w-9 h-9 rounded-xl bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center transition active:scale-95"
+                title={isPlaying ? 'توقف' : 'پخش'}
+                aria-label={isPlaying ? 'توقف' : 'پخش'}
+              >
+                {isPlaying ? (
+                  <Pause className="w-4 h-4 fill-current" />
+                ) : (
+                  <Play className="w-4 h-4 fill-current mr-0.5" />
+                )}
+              </button>
 
-            <button
-              type="button"
-              onClick={onOpenSubtitleModal}
-              className={`h-8 px-2 rounded-lg text-[11px] flex items-center gap-1 transition ${
-                cues.length > 0 && subtitleSettings.enabled
-                  ? 'bg-amber-500/25 text-amber-300 border border-amber-400/30'
-                  : 'bg-white/10 hover:bg-white/20 text-zinc-100'
-              }`}
-              title="تنظیمات زیرنویس"
-            >
-              <Captions className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">زیرنویس</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => handleSeekBy(-10)}
+                className="px-2 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-mono text-white transition"
+                title="۱۰ ثانیه عقب"
+              >
+                -10s
+              </button>
 
-            <button
-              type="button"
-              onClick={handleCycleFit}
-              className="h-8 px-2 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] text-zinc-100 flex items-center gap-1 transition"
-              title="بزرگنمایی و نسبت تصویر"
-            >
-              <ZoomIn className="w-3.5 h-3.5" />
-              <span>{activeFit.label}</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => handleSeekBy(10)}
+                className="px-2 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-mono text-white transition"
+                title="۱۰ ثانیه جلو"
+              >
+                +10s
+              </button>
 
-            {(isImmersive || isLandscapeViewport) && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setToastsEnabled((v) => !v)}
-                  className={`w-8 h-8 rounded-lg flex items-center justify-center transition ${
-                    toastsEnabled
-                      ? 'bg-white/10 hover:bg-white/20 text-zinc-100'
-                      : 'bg-rose-500/25 text-rose-300'
-                  }`}
-                  title={toastsEnabled ? 'مخفی‌کردن پیام‌های شناور' : 'نمایش پیام‌های شناور'}
-                >
-                  {toastsEnabled ? (
-                    <Bell className="w-3.5 h-3.5" />
-                  ) : (
-                    <BellOff className="w-3.5 h-3.5" />
-                  )}
-                </button>
+              <button
+                type="button"
+                onClick={handleToggleMute}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-100 flex items-center justify-center transition"
+                title={isMuted ? 'وصل صدا' : 'بی‌صدا'}
+                aria-label={isMuted ? 'وصل صدا' : 'بی‌صدا'}
+              >
+                {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+            </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDrawerOpen((v) => !v);
-                    setUnreadInFullscreen(0);
-                  }}
-                  className="relative w-8 h-8 rounded-lg bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition"
-                  title="باز کردن چت"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  {unreadInFullscreen > 0 && (
-                    <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-[10px] font-bold flex items-center justify-center">
-                      {unreadInFullscreen}
-                    </span>
-                  )}
-                </button>
-              </>
-            )}
+            {/* Left group in RTL: Source, Subtitle, Zoom, Toast Toggle, Chat Drawer, Fullscreen/Rotate */}
+            <div className="flex items-center gap-1 sm:gap-1.5">
+              <button
+                type="button"
+                onClick={onOpenSourceModal}
+                className="h-8 px-2 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] text-zinc-100 flex items-center gap-1 transition"
+                title="تغییر منبع فیلم"
+                aria-label="تغییر منبع فیلم"
+              >
+                <Settings2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">فیلم</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={handleToggleFullscreen}
-              className="h-8 px-2 rounded-lg bg-white/15 hover:bg-white/25 text-white flex items-center gap-1 transition"
-              title={isImmersive ? 'خروج از تمام‌صفحه' : 'تمام‌صفحه و چرخش'}
-            >
-              {isImmersive ? (
-                <Minimize2 className="w-4 h-4" />
-              ) : (
+              <button
+                type="button"
+                onClick={onOpenSubtitleModal}
+                className={`h-8 px-2 rounded-lg text-[11px] flex items-center gap-1 transition ${
+                  cues.length > 0 && subtitleSettings.enabled
+                    ? 'bg-amber-500/25 text-amber-300 border border-amber-400/30'
+                    : 'bg-white/10 hover:bg-white/20 text-zinc-100'
+                }`}
+                title="تنظیمات زیرنویس"
+                aria-label="تنظیمات زیرنویس"
+              >
+                <Captions className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">زیرنویس</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCycleFit}
+                className="h-8 px-2 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] text-zinc-100 flex items-center gap-1 transition"
+                title="بزرگنمایی و نسبت تصویر"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+                <span>{activeFit.label}</span>
+              </button>
+
+              {(isImmersive || isLandscapeViewport) && (
                 <>
-                  <RotateCw className="w-3.5 h-3.5 sm:hidden" />
-                  <Maximize2 className="w-3.5 h-3.5" />
+                  <button
+                    type="button"
+                    onClick={() => setToastsEnabled((v) => !v)}
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center transition ${
+                      toastsEnabled
+                        ? 'bg-white/10 hover:bg-white/20 text-zinc-100'
+                        : 'bg-rose-500/25 text-rose-300'
+                    }`}
+                    title={toastsEnabled ? 'مخفی‌کردن پیام‌های شناور' : 'نمایش پیام‌های شناور'}
+                  >
+                    {toastsEnabled ? (
+                      <Bell className="w-3.5 h-3.5" />
+                    ) : (
+                      <BellOff className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDrawerOpen((v) => !v);
+                      setUnreadInFullscreen(0);
+                    }}
+                    className="relative w-8 h-8 rounded-lg bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition"
+                    title="باز کردن چت"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    {unreadInFullscreen > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-[10px] font-bold flex items-center justify-center">
+                        {unreadInFullscreen}
+                      </span>
+                    )}
+                  </button>
                 </>
               )}
-            </button>
+
+              <button
+                type="button"
+                onClick={handleToggleFullscreen}
+                className="h-8 px-2 rounded-lg bg-white/15 hover:bg-white/25 text-white flex items-center gap-1 transition"
+                title={isImmersive ? 'خروج از تمام‌صفحه' : 'تمام‌صفحه و چرخش'}
+                aria-label={isImmersive ? 'خروج از تمام‌صفحه' : 'تمام‌صفحه و چرخش'}
+              >
+                {isImmersive ? (
+                  <Minimize2 className="w-4 h-4" />
+                ) : (
+                  <>
+                    <RotateCw className="w-3.5 h-3.5 sm:hidden" />
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
-      </div>
       )}
 
       {/* Landscape / Fullscreen Slide-over Translucent Chat Drawer */}

@@ -77,17 +77,20 @@ export function SubtitleModal({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-lg max-h-[88dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-zinc-900 border border-zinc-800 p-5 pb-safe space-y-5 shadow-2xl"
+        role="dialog"
+        aria-modal="true"
+        aria-label="تنظیمات زیرنویس"
+        className="w-full sm:max-w-lg max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-zinc-900 border border-zinc-800 p-4 sm:p-5 pb-safe space-y-4 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center">
               <Captions className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-white">تنظیمات زیرنویس</h2>
+              <h2 className="text-sm sm:text-base font-bold text-white">تنظیمات زیرنویس</h2>
               <p className="text-[11px] text-zinc-400">
                 پشتیبانی از Softsub فارسی (.srt / .vtt) و تنظیم ظاهر
               </p>
@@ -96,6 +99,7 @@ export function SubtitleModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="بستن"
             className="w-9 h-9 rounded-xl bg-zinc-800 hover:bg-zinc-700 flex items-center justify-center text-zinc-300"
           >
             <X className="w-5 h-5" />
@@ -103,7 +107,7 @@ export function SubtitleModal({
         </div>
 
         {/* Live Preview */}
-        <div className="rounded-2xl bg-gradient-to-b from-zinc-800 to-zinc-950 border border-zinc-800 h-28 flex items-end justify-center p-3 relative overflow-hidden">
+        <div className="rounded-2xl bg-gradient-to-b from-zinc-800 to-zinc-950 border border-zinc-800 h-24 flex items-end justify-center p-3 relative overflow-hidden">
           <div className="absolute top-2 right-3 text-[10px] text-zinc-400">
             پیش‌نمایش زنده
           </div>
@@ -115,8 +119,8 @@ export function SubtitleModal({
                 color: settings.color,
                 backgroundColor: `rgba(0, 0, 0, ${settings.bgOpacity})`,
                 textShadow:
-                  settings.bgOpacity < 0.2
-                    ? '0 2px 6px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,1)'
+                  settings.bgOpacity < 0.25
+                    ? '0 2px 6px rgba(0,0,0,0.95), 0 0 3px rgba(0,0,0,1)'
                     : 'none',
               }}
               className="px-3 py-1 rounded-lg font-medium leading-snug text-center transition-all"
@@ -124,14 +128,56 @@ export function SubtitleModal({
               این یک نمونه زیرنویس فارسی است!
             </div>
           ) : (
-            <span className="text-xs text-zinc-500 mb-3">
+            <span className="text-xs text-zinc-500 mb-2">
               زیرنویس نرم‌افزاری خاموش است (مناسب فیلم‌های Hardsub)
             </span>
           )}
         </div>
 
+        {/* Quick Timing Sync Bar */}
+        <div className="rounded-2xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 flex items-center justify-between gap-2">
+          <div>
+            <div className="text-xs font-medium text-zinc-200">هماهنگی زمان زیرنویس</div>
+            <div className="text-[10px] text-zinc-500">جلو یا عقب بودن دیالوگ</div>
+          </div>
+          <div className="flex items-center gap-1.5" dir="ltr">
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSettings({
+                  ...settings,
+                  offsetSeconds: Number((settings.offsetSeconds - 0.5).toFixed(1)),
+                })
+              }
+              className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-mono text-white"
+            >
+              -0.5s
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ ...settings, offsetSeconds: 0 })}
+              className="min-w-[48px] px-1.5 py-1.5 rounded-lg bg-zinc-900 text-center text-xs font-mono text-amber-300"
+              title="ریست زمان به صفر"
+            >
+              {settings.offsetSeconds > 0 ? `+${settings.offsetSeconds}` : settings.offsetSeconds}s
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSettings({
+                  ...settings,
+                  offsetSeconds: Number((settings.offsetSeconds + 0.5).toFixed(1)),
+                })
+              }
+              className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-mono text-white"
+            >
+              +0.5s
+            </button>
+          </div>
+        </div>
+
         {/* Upload or Clear Subtitle */}
-        <div className="space-y-2.5">
+        <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <label className="flex-1 cursor-pointer h-11 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition">
               <Upload className="w-4 h-4" />
@@ -191,11 +237,11 @@ export function SubtitleModal({
         </div>
 
         {/* Enable & RTL Toggles */}
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
             onClick={() => onUpdateSettings({ ...settings, enabled: !settings.enabled })}
-            className={`h-11 rounded-2xl border text-xs font-semibold transition ${
+            className={`h-10 rounded-2xl border text-xs font-semibold transition ${
               settings.enabled
                 ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
                 : 'bg-zinc-950 border-zinc-800 text-zinc-400'
@@ -207,7 +253,7 @@ export function SubtitleModal({
           <button
             type="button"
             onClick={() => onUpdateSettings({ ...settings, rtl: !settings.rtl })}
-            className={`h-11 rounded-2xl border text-xs font-semibold transition ${
+            className={`h-10 rounded-2xl border text-xs font-semibold transition ${
               settings.rtl
                 ? 'bg-sky-500/15 border-sky-500/35 text-sky-300'
                 : 'bg-zinc-950 border-zinc-800 text-zinc-400'
@@ -217,10 +263,10 @@ export function SubtitleModal({
           </button>
         </div>
 
-        {/* Sliders */}
-        <div className="space-y-4 rounded-2xl bg-zinc-950/70 border border-zinc-800 p-4">
+        {/* Appearance Sliders */}
+        <div className="space-y-3.5 rounded-2xl bg-zinc-950/70 border border-zinc-800 p-3.5">
           {/* Font Size */}
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             <div className="flex justify-between text-xs">
               <span className="text-zinc-300">اندازه قلم</span>
               <span className="text-zinc-400 font-mono">{settings.fontSize}px</span>
@@ -259,7 +305,7 @@ export function SubtitleModal({
           </div>
 
           {/* Background Opacity */}
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             <div className="flex justify-between text-xs">
               <span className="text-zinc-300">تیرگی کادر پشت زیرنویس</span>
               <span className="text-zinc-400 font-mono">
@@ -280,7 +326,7 @@ export function SubtitleModal({
           </div>
 
           {/* Bottom Offset */}
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             <div className="flex justify-between text-xs">
               <span className="text-zinc-300">فاصله از پایین تصویر</span>
               <span className="text-zinc-400 font-mono">{settings.bottomOffset}px</span>
@@ -296,45 +342,6 @@ export function SubtitleModal({
               }
               className="w-full accent-rose-500"
             />
-          </div>
-
-          {/* Timing Offset */}
-          <div className="flex items-center justify-between gap-2 pt-1 border-t border-zinc-800/80">
-            <div>
-              <div className="text-xs text-zinc-300">هماهنگ‌سازی زمان زیرنویس</div>
-              <div className="text-[11px] text-zinc-500">
-                اگر زیرنویس جلو یا عقب است تنظیم کنید
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5" dir="ltr">
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateSettings({
-                    ...settings,
-                    offsetSeconds: Number((settings.offsetSeconds - 0.5).toFixed(1)),
-                  })
-                }
-                className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-mono text-white"
-              >
-                -0.5s
-              </button>
-              <span className="min-w-[52px] text-center text-xs font-mono text-amber-300">
-                {settings.offsetSeconds > 0 ? `+${settings.offsetSeconds}` : settings.offsetSeconds}s
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateSettings({
-                    ...settings,
-                    offsetSeconds: Number((settings.offsetSeconds + 0.5).toFixed(1)),
-                  })
-                }
-                className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-mono text-white"
-              >
-                +0.5s
-              </button>
-            </div>
           </div>
         </div>
 

@@ -1,8 +1,12 @@
 import {
+  Captions,
   Check,
   Copy,
   Crown,
+  Film,
   LogOut,
+  MessageSquare,
+  RefreshCw,
   Share2,
   User,
   Wifi,
@@ -74,7 +78,6 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
   const [subtitleModalOpen, setSubtitleModalOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  // Refs for answering guest sync_request with freshest state
   const sourceRef = useRef<VideoSource | null>(null);
   const subtitleRef = useRef<SubtitlePayload | null>(null);
   const roomTitleRef = useRef(roomTitle);
@@ -86,23 +89,20 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
     roomTitleRef.current = roomTitle;
   }, [source, subtitlePayload, roomTitle]);
 
-  const pushSystemMessage = useCallback(
-    (text: string) => {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          senderId: 'system',
-          senderName: 'سیستم',
-          senderRole: 'host',
-          text,
-          timestamp: Date.now(),
-          kind: 'system',
-        },
-      ]);
-    },
-    [],
-  );
+  const pushSystemMessage = useCallback((text: string) => {
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        senderId: 'system',
+        senderName: 'سیستم',
+        senderRole: 'host',
+        text,
+        timestamp: Date.now(),
+        kind: 'system',
+      },
+    ]);
+  }, []);
 
   const showNotice = useCallback((text: string) => {
     setRemoteActionNotice(text);
@@ -134,7 +134,6 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
           const prevMap = prevParticipantsMapRef.current;
           const nextMap = new Map(list.map((p) => [p.id, p]));
 
-          // Emit join/leave system logs only after initial self entry
           if (prevMap.size > 0) {
             for (const p of list) {
               if (p.id !== selfId && !prevMap.has(p.id)) {
@@ -159,6 +158,8 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
             showNotice(`${payload.actorName} فیلم را متوقف کرد`);
           } else if (payload.action === 'seek') {
             showNotice(`${payload.actorName} رفت به ${formatTime(payload.currentTime)}`);
+          } else if (payload.action === 'sync_state') {
+            showNotice(`همگام‌سازی با ${payload.actorName} انجام شد`);
           }
         },
         onChat: (msg) => {
@@ -183,7 +184,6 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
           pushSystemMessage(`زیرنویس «${incomingSub.fileName}» بارگذاری شد`);
         },
         onSyncRequest: () => {
-          // Host (or first peer) responds with full current room snapshot
           if (config.role !== 'host') return;
           const rt = clientRef.current;
           if (!rt) return;
@@ -238,6 +238,28 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
     },
     [config.userName, selfId],
   );
+
+  const handleManualResync = () => {
+    const rt = clientRef.current;
+    if (!rt) return;
+    if (config.role === 'host') {
+      const snap = playerRef.current?.getPlaybackSnapshot();
+      if (snap) {
+        rt.sendPlayback({
+          action: 'sync_state',
+          isPlaying: snap.isPlaying,
+          currentTime: snap.currentTime,
+          sentAt: Date.now(),
+          actorId: selfId,
+          actorName: config.userName,
+        });
+        showNotice('زمان پخش برای مهمان ارسال شد');
+      }
+    } else {
+      rt.sendSyncRequest();
+      showNotice('درخواست همگام‌سازی ارسال شد');
+    }
+  };
 
   const handleVideoReadyChange = useCallback((ready: boolean) => {
     clientRef.current?.updatePresence({ videoReady: ready });
@@ -311,6 +333,14 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
     saveSubtitleSettings(next);
   };
 
+  const handleToggleSubtitles = useCallback(() => {
+    setSubtitleSettings((prev) => {
+      const next = { ...prev, enabled: !prev.enabled };
+      saveSubtitleSettings(next);
+      return next;
+    });
+  }, []);
+
   const handleClearSubtitle = () => {
     setSubtitlePayload(null);
     setCues([]);
@@ -340,13 +370,13 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
   };
 
   return (
-    <div className="h-dvh w-full bg-zinc-950 text-zinc-100 flex flex-col overflow-hidden">
+    <div className="fixed inset-0 bg-zinc-950 text-zinc-100 flex flex-col overflow-hidden">
       {/* Compact Top Header */}
-      <header className="shrink-0 pt-safe bg-zinc-900/90 border-b border-zinc-800/90 px-3 py-2 flex items-center justify-between gap-2">
+      <header className="shrink-0 pt-safe bg-zinc-900/95 border-b border-zinc-800/90 px-3 sm:px-4 py-2 flex items-center justify-between gap-2">
         <div className="min-w-0 flex items-center gap-2">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <h1 className="text-xs sm:text-sm font-bold text-white truncate max-w-[140px] sm:max-w-[260px]">
+              <h1 className="text-xs sm:text-sm font-bold text-white truncate max-w-[130px] sm:max-w-[280px]">
                 {roomTitle}
               </h1>
               <span className="px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/25 text-[10px] font-mono font-bold text-rose-300 shrink-0">
@@ -354,7 +384,6 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
               </span>
             </div>
 
-            {/* Status line */}
             <div className="flex items-center gap-1.5 mt-0.5 text-[10px] text-zinc-400">
               {status === 'connected' ? (
                 <span className="inline-flex items-center gap-1 text-emerald-400">
@@ -380,8 +409,18 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
           </div>
         </div>
 
-        {/* Share & Leave Actions */}
+        {/* Header Actions */}
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleManualResync}
+            className="h-8 px-2 sm:px-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-[11px] font-medium text-zinc-200 flex items-center gap-1 transition"
+            title="همگام‌سازی مجدد زمان پخش"
+          >
+            <RefreshCw className="w-3.5 h-3.5 text-amber-400" />
+            <span className="hidden sm:inline">سینک</span>
+          </button>
+
           <button
             type="button"
             onClick={handleShareOrCopy}
@@ -414,7 +453,7 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
       </header>
 
       {/* Participants Presence Strip */}
-      <div className="shrink-0 bg-zinc-950 border-b border-zinc-900 px-3 py-1.5 flex items-center gap-2 overflow-x-auto">
+      <div className="shrink-0 bg-zinc-950 border-b border-zinc-900 px-3 sm:px-4 py-1.5 flex items-center gap-2 overflow-x-auto">
         {participants.map((p) => {
           const isMe = p.id === selfId;
           return (
@@ -453,33 +492,81 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
       </div>
 
       {/* Main Content Area: Portrait = Video Top + Chat Bottom | Desktop = Side by Side */}
-      <main className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[1fr_360px]">
-        {/* Video Stage */}
-        <section className="shrink-0 lg:h-full bg-black border-b lg:border-b-0 lg:border-l border-zinc-800/80">
-          <VideoPlayer
-            ref={playerRef}
-            source={source}
-            localObjectUrl={localObjectUrl}
-            cues={cues}
-            subtitleSettings={subtitleSettings}
-            messages={messages}
-            selfId={selfId}
-            remoteActionNotice={remoteActionNotice}
-            onLocalPlaybackAction={handleLocalPlaybackAction}
-            onVideoReadyChange={handleVideoReadyChange}
-            onOpenSourceModal={() => setSourceModalOpen(true)}
-            onOpenSubtitleModal={() => setSubtitleModalOpen(true)}
-            onSendChat={handleSendChat}
-          />
+      <main className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[1fr_370px] xl:grid-cols-[1fr_400px]">
+        {/* Video Stage + Desktop Theater Footer */}
+        <section className="shrink-0 lg:h-full lg:min-h-0 flex flex-col bg-black border-b lg:border-b-0 lg:border-l border-zinc-800/80">
+          <div className="w-full lg:flex-1 lg:min-h-0">
+            <VideoPlayer
+              ref={playerRef}
+              roomTitle={roomTitle}
+              source={source}
+              localObjectUrl={localObjectUrl}
+              cues={cues}
+              subtitleSettings={subtitleSettings}
+              messages={messages}
+              selfId={selfId}
+              remoteActionNotice={remoteActionNotice}
+              onLocalPlaybackAction={handleLocalPlaybackAction}
+              onVideoReadyChange={handleVideoReadyChange}
+              onOpenSourceModal={() => setSourceModalOpen(true)}
+              onOpenSubtitleModal={() => setSubtitleModalOpen(true)}
+              onToggleSubtitles={handleToggleSubtitles}
+              onSendChat={handleSendChat}
+            />
+          </div>
+
+          {/* Desktop Theater Quick Info & Action Bar */}
+          <div className="hidden lg:flex items-center justify-between gap-3 px-4 py-2.5 bg-zinc-900/70 border-t border-zinc-800/90 text-xs">
+            <div className="flex items-center gap-2 min-w-0 text-zinc-300">
+              <Film className="w-4 h-4 text-rose-400 shrink-0" />
+              <span className="font-medium truncate">
+                {source?.title || source?.fileName || 'فیلمی انتخاب نشده'}
+              </span>
+              {subtitlePayload && (
+                <span className="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-300 shrink-0">
+                  زیرنویس: {subtitlePayload.fileName}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSourceModalOpen(true)}
+                className="px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-100 font-medium transition"
+              >
+                انتخاب / تغییر فیلم
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubtitleModalOpen(true)}
+                className="px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-100 font-medium flex items-center gap-1.5 transition"
+              >
+                <Captions className="w-4 h-4 text-amber-400" />
+                تنظیمات زیرنویس
+              </button>
+            </div>
+          </div>
         </section>
 
         {/* Chat Section */}
         <section className="flex-1 min-h-0 flex flex-col">
-          <ChatPanel
-            messages={messages}
-            selfId={selfId}
-            onSendMessage={handleSendChat}
-          />
+          <div className="hidden lg:flex items-center justify-between px-3.5 py-2.5 bg-zinc-900/60 border-b border-zinc-800/90 shrink-0">
+            <div className="flex items-center gap-2 text-xs font-bold text-zinc-200">
+              <MessageSquare className="w-4 h-4 text-rose-400" />
+              چت زنده اتاق
+            </div>
+            <span className="text-[11px] text-zinc-500">
+              میانبرها: Space پخش • ←/→ پرش • F تمام‌صفحه
+            </span>
+          </div>
+          <div className="flex-1 min-h-0">
+            <ChatPanel
+              messages={messages}
+              selfId={selfId}
+              onSendMessage={handleSendChat}
+            />
+          </div>
         </section>
       </main>
 

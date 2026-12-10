@@ -34,17 +34,27 @@ export interface RoomRealtimeClient {
   sendRoomMeta: (roomTitle: string) => void;
 }
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+function getSupabaseConfig() {
+  const url = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
+  const key = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || '';
+  return { url, key };
+}
 
 export function isSupabaseConfigured(): boolean {
-  return Boolean(SUPABASE_URL?.trim() && SUPABASE_ANON_KEY?.trim());
+  const { url, key } = getSupabaseConfig();
+  return Boolean(url && key);
 }
 
 let sharedSupabase: SupabaseClient | null = null;
 function getSupabaseClient(): SupabaseClient {
   if (!sharedSupabase) {
-    sharedSupabase = createClient(SUPABASE_URL!.trim(), SUPABASE_ANON_KEY!.trim(), {
+    const { url, key } = getSupabaseConfig();
+    sharedSupabase = createClient(url, key, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
       realtime: {
         params: {
           eventsPerSecond: 20,
@@ -301,8 +311,12 @@ export function createRoomRealtimeClient(
         switch (msg.type) {
           case 'presence_ping': {
             const p = msg.payload as Participant;
+            const isNewPeer = !peers.has(p.id);
             peers.set(p.id, { participant: p, lastSeen: Date.now() });
             emitPresenceList();
+            if (isNewPeer) {
+              post('presence_ping', presenceState);
+            }
             break;
           }
           case 'presence_leave': {
