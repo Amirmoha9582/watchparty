@@ -19,6 +19,12 @@ import {
   type RoomRealtimeClient,
 } from '../lib/realtime';
 import {
+  extractMkvSubtitlesFromFile,
+  extractMkvSubtitlesFromUrl,
+  isPersianTrack,
+  type ExtractedSubtitleTrack,
+} from '../lib/mkvSubtitles';
+import {
   loadSubtitleSettings,
   parseSubtitles,
   saveSubtitleSettings,
@@ -26,6 +32,7 @@ import {
 import { buildInviteLink, formatTime, generateUserId } from '../lib/utils';
 import type {
   ChatMessage,
+  EmbeddedTrackInfo,
   Participant,
   PlaybackPayload,
   RoomJoinConfig,
@@ -71,6 +78,13 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
     loadSubtitleSettings(),
   );
 
+  const [mkvTracks, setMkvTracks] = useState<ExtractedSubtitleTrack[]>([]);
+  const [nativeTracks, setNativeTracks] = useState<EmbeddedTrackInfo[]>([]);
+  const [activeEmbeddedId, setActiveEmbeddedId] = useState<string | null>(null);
+  const [selectedNativeTrackIndex, setSelectedNativeTrackIndex] = useState<number | null>(null);
+  const [extractingLabel, setExtractingLabel] = useState<string | null>(null);
+  const extractAbortRef = useRef<AbortController | null>(null);
+
   const [remoteActionNotice, setRemoteActionNotice] = useState<string | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
 
@@ -114,9 +128,10 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
     }, 2400);
   }, []);
 
-  // Revoke previous Blob URL on change/unmount
+  // Revoke previous Blob URL & abort pending MKV extraction on change/unmount
   useEffect(() => {
     return () => {
+      extractAbortRef.current?.abort();
       if (localObjectUrl) {
         URL.revokeObjectURL(localObjectUrl);
       }
@@ -282,7 +297,48 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
     [config.role, config.userName, selfId],
   );
 
+  const applyExtractedMkvTracks = useCallback(
+    (tracks: ExtractedSubtitleTrack[]) => {
+      setMkvTracks(tracks);
+      if (tracks.length === 0) {
+        pushSystemMessage(
+          'در این فایل زیرنویس متنی داخلی پیدا نشد (اگر زیرنویس تصویری PGS باشد، فایل .srt را جداگانه وارد کنید).',
+        );
+        return;
+      }
+
+      // Tracks are sorted with Persian first
+      const first = tracks[0];
+      const label = first.name || (first.language !== 'und' ? first.language : `مسیر ${first.trackNumber}`);
+      const trackId = `mkv-${first.trackNumber}`;
+      const payload: SubtitlePayload = {
+        fileName: `${label} (داخلی)`,
+        rawText: first.rawSrt,
+        updatedAt: Date.now(),
+      };
+
+      setActiveEmbeddedId(trackId);
+      setSelectedNativeTrackIndex(null);
+      setSubtitlePayload(payload);
+      setCues(first.cues);
+      setSubtitleSettings((prev) => {
+        const next = { ...prev, enabled: true };
+        saveSubtitleSettings(next);
+        return next;
+      });
+      clientRef.current?.sendSubtitle(payload);
+      pushSystemMessage(`زیرنویس داخلی «${label}» (${first.cues.length} خط) خودکار استخراج و فعال شد`);
+    },
+    [pushSystemMessage],
+  );
+
   const handleSelectUrlSource = (url: string, title: string) => {
+    extractAbortRef.current?.abort();
+    setExtractingLabel(null);
+    setMkvTracks([]);
+    setActiveEmbeddedId(null);
+    setSelectedNativeTrackIndex(null);
+
     const nextSource: VideoSource = {
       mode: 'url',
       url,
@@ -297,6 +353,12 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
   };
 
   const handleSelectLocalFile = (file: File) => {
+    extractAbortRef.current?.abort();
+    setExtractingLabel(null);
+    setMkvTracks([]);
+    setActiveEmbeddedId(null);
+    setSelectedNativeTrackIndex(null);
+
     const objectUrl = URL.createObjectURL(file);
     setLocalObjectUrl(objectUrl);
     const nextSource: VideoSource = {
@@ -308,7 +370,113 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
     setSource(nextSource);
     clientRef.current?.sendSource(nextSource);
     pushSystemMessage(`فایل «${file.name}» بارگذاری شد`);
+
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith('.mkv') || file.type.includes('matroska')) {
+      setExtractingLabel('استخراج زیرنویس داخلی...');
+      extractMkvSubtitlesFromFile(file, (pct) => {
+        setExtractingLabel(`استخراج زیرنویس داخلی... ${pct}%`);
+      })
+        .then((tracks) => {
+          setExtractingLabel(null);
+          applyExtractedMkvTracks(tracks);
+        })
+        .catch(() => {
+          setExtractingLabel(null);
+        });
+    }
   };
+
+  const handleExtractRemoteMkv = async () => {
+    if (!source?.url) return;
+    extractAbortRef.current?.abort();
+    const controller = new AbortController();
+    extractAbortRef.current = controller;
+    setExtractingLabel('دریافت و استخراج زیرنویس...');
+    try {
+      const tracks = await extractMkvSubtitlesFromUrl(
+        source.url,
+        (pct) => setExtractingLabel(`استخراج زیرنویس... ${pct}%`),
+        controller.signal,
+      );
+      setExtractingLabel(null);
+      applyExtractedMkvTracks(tracks);
+    } catch {
+      setExtractingLabel(null);
+      pushSystemMessage('استخراج خودکار از لینک MKV ممکن نشد (محدودیت CORS سرور)؛ فایل .srt را جداگانه وارد کنید.');
+    }
+  };
+
+  const handleNativeTracksChange = useCallback(
+    (tracks: EmbeddedTrackInfo[]) => {
+      setNativeTracks(tracks);
+      if (tracks.length === 0) {
+        setSelectedNativeTrackIndex(null);
+        return;
+      }
+
+      // Only auto-select native embedded track if no external/MKV cues are already loaded
+      if (cues.length === 0) {
+        const preferred = tracks.find((t) => isPersianTrack(t)) || tracks[0];
+        setSelectedNativeTrackIndex(preferred.index);
+        setActiveEmbeddedId(preferred.id);
+      }
+    },
+    [cues.length],
+  );
+
+  const handleSelectEmbeddedTrack = (track: EmbeddedTrackInfo | null) => {
+    if (!track) {
+      setActiveEmbeddedId(null);
+      setSelectedNativeTrackIndex(null);
+      if (subtitlePayload?.fileName.includes('(داخلی)')) {
+        setSubtitlePayload(null);
+        setCues([]);
+      }
+      return;
+    }
+
+    setActiveEmbeddedId(track.id);
+    setSubtitleSettings((prev) => {
+      const next = { ...prev, enabled: true };
+      saveSubtitleSettings(next);
+      return next;
+    });
+
+    if (track.source === 'native') {
+      setCues([]);
+      setSubtitlePayload(null);
+      setSelectedNativeTrackIndex(track.index);
+      return;
+    }
+
+    // MKV extracted track
+    const found = mkvTracks.find((t) => `mkv-${t.trackNumber}` === track.id);
+    if (found) {
+      setSelectedNativeTrackIndex(null);
+      const payload: SubtitlePayload = {
+        fileName: `${track.label} (داخلی)`,
+        rawText: found.rawSrt,
+        updatedAt: Date.now(),
+      };
+      setSubtitlePayload(payload);
+      setCues(found.cues);
+      clientRef.current?.sendSubtitle(payload);
+    }
+  };
+
+  const combinedEmbeddedTracks = useMemo<EmbeddedTrackInfo[]>(() => {
+    if (mkvTracks.length > 0) {
+      return mkvTracks.map((t) => ({
+        id: `mkv-${t.trackNumber}`,
+        source: 'mkv',
+        index: t.trackNumber,
+        label: t.name || `مسیر ${t.trackNumber}`,
+        language: t.language,
+      }));
+    }
+    return nativeTracks;
+  }, [mkvTracks, nativeTracks]);
 
   const handleLoadSubtitleText = (fileName: string, rawText: string) => {
     const parsed = parseSubtitles(rawText);
@@ -503,11 +671,14 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
               localObjectUrl={localObjectUrl}
               cues={cues}
               subtitleSettings={subtitleSettings}
+              selectedNativeTrackIndex={selectedNativeTrackIndex}
+              extractingLabel={extractingLabel}
               messages={messages}
               selfId={selfId}
               remoteActionNotice={remoteActionNotice}
               onLocalPlaybackAction={handleLocalPlaybackAction}
               onVideoReadyChange={handleVideoReadyChange}
+              onNativeTracksChange={handleNativeTracksChange}
               onOpenSourceModal={() => setSourceModalOpen(true)}
               onOpenSubtitleModal={() => setSubtitleModalOpen(true)}
               onToggleSubtitles={handleToggleSubtitles}
@@ -586,6 +757,14 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
         onUpdateSettings={handleUpdateSubtitleSettings}
         activeSubtitleName={subtitlePayload?.fileName || null}
         cueCount={cues.length}
+        embeddedTracks={combinedEmbeddedTracks}
+        activeEmbeddedId={activeEmbeddedId}
+        extractingLabel={extractingLabel}
+        canExtractRemoteMkv={Boolean(
+          source?.mode === 'url' && source.url?.toLowerCase().includes('.mkv'),
+        )}
+        onSelectEmbeddedTrack={handleSelectEmbeddedTrack}
+        onExtractRemoteMkv={handleExtractRemoteMkv}
         onLoadSubtitleText={handleLoadSubtitleText}
         onClearSubtitle={handleClearSubtitle}
       />

@@ -29,6 +29,7 @@ import { findActiveCue } from '../lib/subtitles';
 import { formatTime } from '../lib/utils';
 import type {
   ChatMessage,
+  EmbeddedTrackInfo,
   PlaybackPayload,
   SubtitleCue,
   SubtitleSettings,
@@ -55,6 +56,8 @@ interface VideoPlayerProps {
   localObjectUrl: string | null;
   cues: SubtitleCue[];
   subtitleSettings: SubtitleSettings;
+  selectedNativeTrackIndex: number | null;
+  extractingLabel: string | null;
   messages: ChatMessage[];
   selfId: string;
   remoteActionNotice: string | null;
@@ -64,6 +67,7 @@ interface VideoPlayerProps {
     currentTime: number,
   ) => void;
   onVideoReadyChange: (ready: boolean) => void;
+  onNativeTracksChange: (tracks: EmbeddedTrackInfo[]) => void;
   onOpenSourceModal: () => void;
   onOpenSubtitleModal: () => void;
   onToggleSubtitles: () => void;
@@ -85,11 +89,14 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     localObjectUrl,
     cues,
     subtitleSettings,
+    selectedNativeTrackIndex,
+    extractingLabel,
     messages,
     selfId,
     remoteActionNotice,
     onLocalPlaybackAction,
     onVideoReadyChange,
+    onNativeTracksChange,
     onOpenSourceModal,
     onOpenSubtitleModal,
     onToggleSubtitles,
@@ -125,6 +132,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
   const [videoError, setVideoError] = useState<string | null>(null);
   const [centerFeedback, setCenterFeedback] = useState<string | null>(null);
   const [isLandscapeViewport, setIsLandscapeViewport] = useState(false);
+  const [nativeCueText, setNativeCueText] = useState<string | null>(null);
 
   const prevMsgCountRef = useRef(messages.length);
   const isImmersive = isNativeFullscreen || isTheaterFullscreen;
@@ -230,10 +238,12 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     setVideoError(null);
     setAutoplayBlocked(false);
     setIsBuffering(false);
+    setNativeCueText(null);
     setCurrentTime(0);
     setDuration(0);
     setIsPlaying(false);
     onVideoReadyChange(false);
+    onNativeTracksChange([]);
 
     if (!resolvedSrc) {
       video.removeAttribute('src');
@@ -241,12 +251,44 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       return;
     }
 
+    const reportNativeTracks = () => {
+      const list: EmbeddedTrackInfo[] = [];
+      const tracks = video.textTracks;
+      if (tracks) {
+        for (let i = 0; i < tracks.length; i++) {
+          const t = tracks[i];
+          if (t.kind === 'subtitles' || t.kind === 'captions') {
+            list.push({
+              id: `native-${i}`,
+              source: 'native',
+              index: i,
+              label: t.label || `زیرنویس داخلی ${i + 1}`,
+              language: t.language || 'und',
+            });
+          }
+        }
+      }
+      onNativeTracksChange(list);
+    };
+
     const isHls = resolvedSrc.toLowerCase().includes('.m3u8');
     if (isHls && Hls.isSupported()) {
       const hls = new Hls({ enableWorker: true });
       hlsRef.current = hls;
       hls.loadSource(resolvedSrc);
       hls.attachMedia(video);
+      hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_event, data) => {
+        const list: EmbeddedTrackInfo[] = (data.subtitleTracks || []).map((t, idx) => ({
+          id: `native-${idx}`,
+          source: 'native',
+          index: idx,
+          label: t.name || t.lang || `زیرنویس داخلی ${idx + 1}`,
+          language: t.lang || 'und',
+        }));
+        if (list.length > 0) {
+          onNativeTracksChange(list);
+        }
+      });
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (data.fatal) {
           setVideoError('خطا در پخش استریم HLS. لینک یا دسترسی CORS سرور را بررسی کنید.');
@@ -256,13 +298,77 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       video.src = resolvedSrc;
     }
 
+    const tracksObj = video.textTracks;
+    tracksObj?.addEventListener?.('addtrack', reportNativeTracks);
+    video.addEventListener('loadedmetadata', reportNativeTracks);
+
     return () => {
+      tracksObj?.removeEventListener?.('addtrack', reportNativeTracks);
+      video.removeEventListener('loadedmetadata', reportNativeTracks);
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
     };
-  }, [resolvedSrc, onVideoReadyChange]);
+  }, [resolvedSrc, onVideoReadyChange, onNativeTracksChange]);
+
+  // Sync selected native / HLS subtitle track & listen for active cues
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    if (hlsRef.current) {
+      hlsRef.current.subtitleTrack =
+        selectedNativeTrackIndex !== null && subtitleSettings.enabled
+          ? selectedNativeTrackIndex
+          : -1;
+    }
+
+    const tracks = video.textTracks;
+    if (!tracks || tracks.length === 0) {
+      setNativeCueText(null);
+      return;
+    }
+
+    let activeTrack: TextTrack | null = null;
+    for (let i = 0; i < tracks.length; i++) {
+      const t = tracks[i];
+      if (
+        selectedNativeTrackIndex !== null &&
+        i === selectedNativeTrackIndex &&
+        subtitleSettings.enabled &&
+        cues.length === 0
+      ) {
+        t.mode = 'hidden';
+        activeTrack = t;
+      } else {
+        t.mode = 'disabled';
+      }
+    }
+
+    const readActiveCues = () => {
+      if (!activeTrack || !activeTrack.activeCues || activeTrack.activeCues.length === 0) {
+        setNativeCueText(null);
+        return;
+      }
+      const lines: string[] = [];
+      for (let i = 0; i < activeTrack.activeCues.length; i++) {
+        const cue = activeTrack.activeCues[i] as VTTCue;
+        if (cue?.text) {
+          lines.push(cue.text.replace(/<[^>]+>/g, '').trim());
+        }
+      }
+      setNativeCueText(lines.filter(Boolean).join('\n') || null);
+    };
+
+    readActiveCues();
+    if (activeTrack) {
+      activeTrack.addEventListener('cuechange', readActiveCues);
+      return () => {
+        activeTrack?.removeEventListener('cuechange', readActiveCues);
+      };
+    }
+  }, [selectedNativeTrackIndex, subtitleSettings.enabled, cues.length, resolvedSrc]);
 
   // Auto-hide controls while playing
   const scheduleControlsHide = useCallback(() => {
@@ -546,6 +652,13 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     return findActiveCue(cues, currentTime, subtitleSettings.offsetSeconds);
   }, [cues, currentTime, subtitleSettings.enabled, subtitleSettings.offsetSeconds]);
 
+  const renderedSubtitleText = useMemo(() => {
+    if (!subtitleSettings.enabled) return null;
+    if (activeCue?.text) return activeCue.text;
+    if (cues.length === 0 && nativeCueText) return nativeCueText;
+    return null;
+  }, [activeCue, cues.length, nativeCueText, subtitleSettings.enabled]);
+
   const videoTransformClass = useMemo(() => {
     switch (activeFit.mode) {
       case 'cover':
@@ -704,6 +817,14 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
         </div>
       )}
 
+      {/* Embedded Subtitle Extraction Progress */}
+      {extractingLabel && (
+        <div className="pointer-events-none absolute top-3 right-3 z-20 px-3 py-1.5 rounded-full bg-zinc-900/85 border border-amber-500/30 backdrop-blur-md text-[11px] text-amber-200 flex items-center gap-1.5 shadow-lg">
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
+          <span>{extractingLabel}</span>
+        </div>
+      )}
+
       {/* Immersive Top Title Bar (only in Fullscreen / Landscape when controls visible) */}
       {(isImmersive || isLandscapeViewport) && controlsVisible && (
         <div className="absolute inset-x-0 top-0 z-20 bg-gradient-to-b from-black/80 to-transparent px-4 py-2.5 flex items-center justify-between gap-3 pointer-events-none">
@@ -747,8 +868,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
         </div>
       )}
 
-      {/* Custom Persian Softsub Overlay */}
-      {activeCue && (
+      {/* Custom Persian Softsub Overlay (External SRT/VTT, Extracted MKV, or Native TextTrack) */}
+      {renderedSubtitleText && (
         <div
           style={{
             bottom: `${subtitleSettings.bottomOffset + (controlsVisible ? 62 : 0)}px`,
@@ -768,7 +889,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
             }}
             className="max-w-[92%] px-3 py-1 rounded-lg font-medium leading-snug text-center whitespace-pre-line"
           >
-            {activeCue.text}
+            {renderedSubtitleText}
           </div>
         </div>
       )}
@@ -874,7 +995,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
                 type="button"
                 onClick={onOpenSubtitleModal}
                 className={`h-8 px-2 rounded-lg text-[11px] flex items-center gap-1 transition ${
-                  cues.length > 0 && subtitleSettings.enabled
+                  (cues.length > 0 || selectedNativeTrackIndex !== null) && subtitleSettings.enabled
                     ? 'bg-amber-500/25 text-amber-300 border border-amber-400/30'
                     : 'bg-white/10 hover:bg-white/20 text-zinc-100'
                 }`}

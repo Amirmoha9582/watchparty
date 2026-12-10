@@ -1,7 +1,7 @@
-import { Captions, Link as LinkIcon, RotateCcw, Trash2, Upload, X } from 'lucide-react';
+import { Captions, Link as LinkIcon, Loader2, RotateCcw, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { useState } from 'react';
 import { decodeSubtitleBuffer, DEFAULT_SUBTITLE_SETTINGS } from '../lib/subtitles';
-import type { SubtitleSettings } from '../types/room';
+import type { EmbeddedTrackInfo, SubtitleSettings } from '../types/room';
 
 interface SubtitleModalProps {
   isOpen: boolean;
@@ -10,6 +10,12 @@ interface SubtitleModalProps {
   onUpdateSettings: (next: SubtitleSettings) => void;
   activeSubtitleName: string | null;
   cueCount: number;
+  embeddedTracks: EmbeddedTrackInfo[];
+  activeEmbeddedId: string | null;
+  extractingLabel: string | null;
+  canExtractRemoteMkv: boolean;
+  onSelectEmbeddedTrack: (track: EmbeddedTrackInfo | null) => void;
+  onExtractRemoteMkv: () => void;
   onLoadSubtitleText: (fileName: string, rawText: string) => void;
   onClearSubtitle: () => void;
 }
@@ -28,6 +34,12 @@ export function SubtitleModal({
   onUpdateSettings,
   activeSubtitleName,
   cueCount,
+  embeddedTracks,
+  activeEmbeddedId,
+  extractingLabel,
+  canExtractRemoteMkv,
+  onSelectEmbeddedTrack,
+  onExtractRemoteMkv,
   onLoadSubtitleText,
   onClearSubtitle,
 }: SubtitleModalProps) {
@@ -133,6 +145,66 @@ export function SubtitleModal({
             </span>
           )}
         </div>
+
+        {/* Embedded Subtitle Tracks inside Video */}
+        {(embeddedTracks.length > 0 || extractingLabel || canExtractRemoteMkv) && (
+          <div className="rounded-2xl bg-zinc-950 border border-zinc-800 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                زیرنویس‌های داخل خود فیلم
+              </span>
+              {extractingLabel && (
+                <span className="text-[11px] text-amber-300 flex items-center gap-1">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  {extractingLabel}
+                </span>
+              )}
+            </div>
+
+            {embeddedTracks.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {embeddedTracks.map((track) => {
+                  const selected = activeEmbeddedId === track.id;
+                  return (
+                    <button
+                      key={track.id}
+                      type="button"
+                      onClick={() => onSelectEmbeddedTrack(track)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition ${
+                        selected
+                          ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                          : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:bg-zinc-800'
+                      }`}
+                    >
+                      {track.label}
+                      {track.language && track.language !== 'und' ? ` (${track.language})` : ''}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => onSelectEmbeddedTrack(null)}
+                  className={`px-3 py-1.5 rounded-xl text-xs border transition ${
+                    activeEmbeddedId === null
+                      ? 'bg-zinc-800 border-zinc-700 text-zinc-200'
+                      : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  خاموش
+                </button>
+              </div>
+            ) : canExtractRemoteMkv && !extractingLabel ? (
+              <button
+                type="button"
+                onClick={onExtractRemoteMkv}
+                className="w-full h-9 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-xs font-semibold text-amber-200 transition"
+              >
+                استخراج خودکار زیرنویس از لینک MKV
+              </button>
+            ) : null}
+          </div>
+        )}
 
         {/* Quick Timing Sync Bar */}
         <div className="rounded-2xl bg-zinc-950 border border-zinc-800 px-3.5 py-2.5 flex items-center justify-between gap-2">

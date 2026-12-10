@@ -35,6 +35,14 @@ export interface SubtitleCue {
   text: string;
 }
 
+export interface EmbeddedTrackInfo {
+  id: string;
+  source: 'mkv' | 'native';
+  index: number;
+  label: string;
+  language: string;
+}
+
 export interface SubtitlePayload {
   fileName: string;
   rawText: string;
