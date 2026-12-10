@@ -519,27 +519,37 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
       {/* Empty State when no video selected yet */}
       {!resolvedSrc && (
-        <div className="absolute inset-0 bg-gradient-to-b from-zinc-900/90 to-zinc-950 flex flex-col items-center justify-center p-5 text-center gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-rose-500/15 text-rose-400 flex items-center justify-center border border-rose-500/20">
-            <Film className="w-6 h-6" />
+        <div className="absolute inset-0 z-20 bg-gradient-to-b from-zinc-900/95 to-zinc-950 flex flex-col items-center justify-center p-3 sm:p-5 text-center gap-2 sm:gap-3">
+          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-rose-500/15 text-rose-400 flex items-center justify-center border border-rose-500/20 shrink-0">
+            <Film className="w-5 h-5 sm:w-6 sm:h-6" />
           </div>
-          <div className="space-y-1 max-w-sm">
-            <p className="text-sm sm:text-base font-bold text-white">
+          <div className="space-y-0.5 sm:space-y-1 max-w-sm">
+            <p className="text-xs sm:text-base font-bold text-white">
               هنوز فیلمی انتخاب نشده است
             </p>
-            <p className="text-[11px] sm:text-xs text-zinc-400 leading-relaxed">
+            <p className="text-[11px] sm:text-xs text-zinc-400 leading-relaxed line-clamp-2">
               {source?.mode === 'local'
-                ? `میزبان فایل «${source.fileName || 'محلی'}» را انتخاب کرده؛ شما هم همین فایل را از حافظه دستگاه انتخاب کنید.`
+                ? `میزبان فایل «${source.fileName || 'محلی'}» را انتخاب کرده؛ شما هم همین فایل را انتخاب کنید.`
                 : 'لینک مستقیم فیلم را وارد کنید یا فایل دانلودشده را از حافظه دستگاه انتخاب کنید.'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onOpenSourceModal}
-            className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs sm:text-sm font-bold text-white shadow-lg shadow-rose-600/20 transition"
-          >
-            انتخاب فیلم برای پخش
-          </button>
+          <div className="flex items-center gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={onOpenSourceModal}
+              className="px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs sm:text-sm font-bold text-white shadow-lg shadow-rose-600/20 transition"
+            >
+              انتخاب فیلم برای پخش
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSubtitleModal}
+              className="px-3 py-2 sm:py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs sm:text-sm font-medium text-zinc-200 flex items-center gap-1.5 transition"
+            >
+              <Captions className="w-4 h-4 text-amber-400" />
+              <span>زیرنویس</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -618,7 +628,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       {activeCue && (
         <div
           style={{
-            bottom: `${subtitleSettings.bottomOffset + (showControls ? 58 : 0)}px`,
+            bottom: `${subtitleSettings.bottomOffset + (resolvedSrc && (showControls || !isPlaying) ? 58 : 0)}px`,
           }}
           className="pointer-events-none absolute inset-x-3 z-10 flex justify-center transition-all duration-150"
         >
@@ -641,8 +651,9 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       )}
 
       {/* Custom Touch-Friendly Controls Overlay */}
+      {resolvedSrc && (
       <div
-        className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/60 to-transparent pt-10 pb-2.5 px-3 transition-opacity duration-200 ${
+        className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/60 to-transparent pt-6 sm:pt-10 pb-2 px-2.5 sm:px-3 transition-opacity duration-200 ${
           showControls || !isPlaying ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
@@ -814,6 +825,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
           </div>
         </div>
       </div>
+      )}
 
       {/* Landscape / Fullscreen Slide-over Translucent Chat Drawer */}
       {(isImmersive || isLandscapeViewport) && drawerOpen && (
