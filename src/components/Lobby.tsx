@@ -74,7 +74,7 @@ export function Lobby({
   };
 
   return (
-    <div className="min-h-dvh w-full bg-zinc-950 text-zinc-100 flex flex-col items-center justify-center px-4 py-5 sm:py-8 relative overflow-y-auto overflow-x-hidden">
+    <div className="min-h-dvh w-full bg-black text-zinc-100 flex flex-col items-center justify-center px-4 py-5 sm:py-8 relative overflow-y-auto overflow-x-hidden">
       {/* Ambient cinematic glow */}
       <div className="pointer-events-none absolute -top-28 right-1/2 translate-x-1/2 w-[360px] h-[360px] rounded-full bg-rose-600/20 blur-[110px]" />
       <div className="pointer-events-none absolute -bottom-28 left-1/4 w-[300px] h-[300px] rounded-full bg-amber-500/10 blur-[110px]" />

@@ -29,6 +29,7 @@ import { findActiveCue } from '../lib/subtitles';
 import { formatTime } from '../lib/utils';
 import type {
   ChatMessage,
+  ChatMessageReply,
   EmbeddedTrackInfo,
   PlaybackPayload,
   SubtitleCue,
@@ -72,7 +73,7 @@ interface VideoPlayerProps {
   onOpenSourceModal: () => void;
   onOpenSubtitleModal: () => void;
   onToggleSubtitles: () => void;
-  onSendChat: (text: string, kind: 'chat' | 'emoji') => void;
+  onSendChat: (text: string, kind: 'chat' | 'emoji', replyTo?: ChatMessageReply) => void;
 }
 
 const FIT_MODES: { mode: VideoFitMode; label: string; notice: string }[] = [
@@ -602,11 +603,22 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     scheduleControlsHide();
   };
 
-  const handleToggleFullscreen = useCallback(async () => {
+  const handleEnterFullscreen = useCallback(async (lockLandscape: boolean) => {
     const el = containerRef.current;
     if (!el) return;
 
     if (isNativeFullscreen) {
+      if (lockLandscape) {
+        try {
+          const orientation = screen.orientation as ScreenOrientation & {
+            lock?: (mode: string) => Promise<void>;
+          };
+          await orientation?.lock?.('landscape');
+          return;
+        } catch {
+          // Fall through to exit if orientation lock isn't supported
+        }
+      }
       try {
         await document.exitFullscreen();
       } catch {
@@ -634,18 +646,25 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       } else {
         setIsTheaterFullscreen(true);
       }
-      try {
-        const orientation = screen.orientation as ScreenOrientation & {
-          lock?: (mode: string) => Promise<void>;
-        };
-        await orientation?.lock?.('landscape');
-      } catch {
-        // iOS & desktop browsers ignore orientation lock safely
+      if (lockLandscape) {
+        try {
+          const orientation = screen.orientation as ScreenOrientation & {
+            lock?: (mode: string) => Promise<void>;
+          };
+          await orientation?.lock?.('landscape');
+        } catch {
+          // iOS & desktop browsers ignore orientation lock safely
+        }
       }
     } catch {
       setIsTheaterFullscreen(true);
     }
   }, [isNativeFullscreen, isTheaterFullscreen]);
+
+  const handleToggleFullscreen = useCallback(
+    () => handleEnterFullscreen(false),
+    [handleEnterFullscreen],
+  );
 
   // Desktop keyboard shortcuts (Space/K, Left/Right, F, M, C)
   useEffect(() => {
@@ -767,17 +786,27 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
   const controlsVisible = Boolean(resolvedSrc) && (showControls || !isPlaying);
 
+  const splitChatActive = (isImmersive || isLandscapeViewport) && drawerOpen;
+
   return (
     <div
       ref={containerRef}
       className={
         isTheaterFullscreen
-          ? 'fixed inset-0 z-40 bg-black flex items-center justify-center select-none overflow-hidden'
+          ? `fixed inset-0 z-40 bg-black flex ${splitChatActive ? 'flex-col landscape:flex-row' : 'flex-col'} select-none overflow-hidden`
           : isNativeFullscreen
-            ? 'w-full h-full bg-black flex items-center justify-center select-none overflow-hidden relative'
-            : 'w-full aspect-video lg:aspect-auto lg:h-full bg-black relative select-none overflow-hidden'
+            ? `w-full h-full bg-black flex ${splitChatActive ? 'flex-col landscape:flex-row' : 'flex-col'} select-none overflow-hidden relative`
+            : `w-full ${splitChatActive ? 'flex flex-row h-full' : 'aspect-video lg:aspect-auto lg:h-full'} bg-black relative select-none overflow-hidden`
       }
     >
+      {/* Dedicated Video Stage (keeps subtitles strictly inside visible movie area!) */}
+      <div
+        className={`relative bg-black flex items-center justify-center overflow-hidden ${
+          splitChatActive
+            ? 'w-full aspect-video landscape:aspect-auto landscape:flex-1 landscape:h-full landscape:min-w-0 shrink-0 landscape:shrink'
+            : 'w-full h-full flex-1 min-h-0 min-w-0'
+        }`}
+      >
       {/* Video Element */}
       <video
         ref={videoRef}
@@ -1149,38 +1178,48 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
                 </>
               )}
 
+              {!isImmersive && (
+                <button
+                  type="button"
+                  onClick={() => handleEnterFullscreen(true)}
+                  className="h-8 w-8 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition sm:hidden"
+                  title="چرخش افقی و تمام‌صفحه"
+                  aria-label="چرخش افقی و تمام‌صفحه"
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={handleToggleFullscreen}
+                onClick={() => handleEnterFullscreen(false)}
                 className="h-8 px-2 rounded-lg bg-white/15 hover:bg-white/25 text-white flex items-center gap-1 transition"
-                title={isImmersive ? 'خروج از تمام‌صفحه' : 'تمام‌صفحه و چرخش'}
-                aria-label={isImmersive ? 'خروج از تمام‌صفحه' : 'تمام‌صفحه و چرخش'}
+                title={isImmersive ? 'خروج از تمام‌صفحه' : 'بزرگنمایی تمام‌صفحه (AMOLED)'}
+                aria-label={isImmersive ? 'خروج از تمام‌صفحه' : 'بزرگنمایی تمام‌صفحه'}
               >
                 {isImmersive ? (
                   <Minimize2 className="w-4 h-4" />
                 ) : (
-                  <>
-                    <RotateCw className="w-3.5 h-3.5 sm:hidden" />
-                    <Maximize2 className="w-3.5 h-3.5" />
-                  </>
+                  <Maximize2 className="w-3.5 h-3.5" />
                 )}
               </button>
             </div>
           </div>
         </div>
       )}
+      </div>
 
-      {/* Landscape / Fullscreen Slide-over Translucent Chat Drawer */}
-      {(isImmersive || isLandscapeViewport) && drawerOpen && (
-        <div className="absolute inset-y-0 left-0 z-30 w-[82vw] max-w-[330px] border-r border-white/10 shadow-2xl flex flex-col">
-          <div className="px-3 py-2.5 bg-zinc-950/90 border-b border-white/10 flex items-center justify-between">
+      {/* Non-Overlapping Split-Screen Chat Panel in Fullscreen / Landscape */}
+      {splitChatActive && (
+        <aside className="w-full landscape:w-[270px] sm:landscape:w-[300px] md:w-[310px] flex-1 landscape:flex-none landscape:h-full min-h-0 shrink-0 border-t landscape:border-t-0 landscape:border-r border-zinc-900 bg-black flex flex-col">
+          <div className="px-3 py-2 bg-black border-b border-zinc-900 flex items-center justify-between shrink-0">
             <span className="text-xs font-bold text-white">چت زنده اتاق</span>
             <button
               type="button"
               onClick={() => setDrawerOpen(false)}
-              className="text-[11px] px-2.5 py-1 rounded-lg bg-zinc-800 text-zinc-200"
+              className="text-[11px] px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-200 hover:bg-zinc-800"
             >
-              بستن
+              بستن چت
             </button>
           </div>
           <div className="flex-1 min-h-0">
@@ -1188,10 +1227,9 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
               messages={messages}
               selfId={selfId}
               onSendMessage={onSendChat}
-              translucent
             />
           </div>
-        </div>
+        </aside>
       )}
     </div>
   );

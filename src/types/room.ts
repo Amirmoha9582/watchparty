@@ -10,6 +10,12 @@ export interface Participant {
 
 export type MessageKind = 'chat' | 'emoji' | 'system';
 
+export interface ChatMessageReply {
+  id: string;
+  senderName: string;
+  text: string;
+}
+
 export interface ChatMessage {
   id: string;
   senderId: string;
@@ -18,6 +24,7 @@ export interface ChatMessage {
   text: string;
   timestamp: number;
   kind: MessageKind;
+  replyTo?: ChatMessageReply;
 }
 
 export interface VideoSource {

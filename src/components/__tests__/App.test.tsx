@@ -80,6 +80,15 @@ describe('Cinema Sync UI & UX Flows', () => {
     fireEvent.click(screen.getByRole('button', { name: 'ارسال' }));
     expect(screen.getByText('فیلم رو شروع کنیم؟')).toBeInTheDocument();
 
+    // Reply to the message
+    fireEvent.click(screen.getByRole('button', { name: 'پاسخ به این پیام' }));
+    expect(screen.getByText('پاسخ به شما')).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText('پاسخ به شما...'), {
+      target: { value: 'بله بریم!' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'ارسال' }));
+    expect(screen.getByText('بله بریم!')).toBeInTheDocument();
+
     // Open emoji picker and send quick reaction
     fireEvent.click(screen.getByRole('button', { name: 'ایموجی سریع' }));
     fireEvent.click(screen.getByTitle('ارسال ❤️'));

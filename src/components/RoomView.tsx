@@ -33,6 +33,7 @@ import { buildInviteLink, formatTime, generateUserId } from '../lib/utils';
 import { APP_VERSION } from '../lib/version';
 import type {
   ChatMessage,
+  ChatMessageReply,
   EmbeddedTrackInfo,
   Participant,
   PlaybackPayload,
@@ -290,7 +291,7 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
   }, []);
 
   const handleSendChat = useCallback(
-    (text: string, kind: 'chat' | 'emoji') => {
+    (text: string, kind: 'chat' | 'emoji', replyTo?: ChatMessageReply) => {
       const msg: ChatMessage = {
         id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         senderId: selfId,
@@ -299,6 +300,7 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
         text,
         timestamp: Date.now(),
         kind,
+        ...(replyTo ? { replyTo } : {}),
       };
       setMessages((prev) => [...prev, msg]);
       clientRef.current?.sendChat(msg);
@@ -550,9 +552,9 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
   };
 
   return (
-    <div className="fixed inset-0 bg-zinc-950 text-zinc-100 flex flex-col overflow-hidden">
+    <div className="fixed inset-0 bg-black text-zinc-100 flex flex-col overflow-hidden">
       {/* Compact Top Header */}
-      <header className="shrink-0 pt-safe bg-zinc-900/95 border-b border-zinc-800/90 px-3 sm:px-4 py-2 flex items-center justify-between gap-2">
+      <header className="shrink-0 pt-safe bg-black border-b border-zinc-900 px-3 sm:px-4 py-2 flex items-center justify-between gap-2">
         <div className="min-w-0 flex items-center gap-2">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
@@ -562,7 +564,7 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
               <span className="px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/25 text-[10px] font-mono font-bold text-rose-300 shrink-0">
                 {config.roomCode}
               </span>
-              <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-zinc-800/80 text-[9px] font-mono text-zinc-400 shrink-0">
+              <span className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[9px] font-mono text-zinc-400 shrink-0">
                 {APP_VERSION}
               </span>
             </div>
@@ -636,7 +638,7 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
       </header>
 
       {/* Participants Presence Strip */}
-      <div className="shrink-0 bg-zinc-950 border-b border-zinc-900 px-3 sm:px-4 py-1.5 flex items-center gap-2 overflow-x-auto">
+      <div className="shrink-0 bg-black border-b border-zinc-900 px-3 sm:px-4 py-1.5 flex items-center gap-2 overflow-x-auto">
         {participants.map((p) => {
           const isMe = p.id === selfId;
           return (
@@ -703,7 +705,7 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
           </div>
 
           {/* Desktop Theater Quick Info & Action Bar */}
-          <div className="hidden lg:flex items-center justify-between gap-3 px-4 py-2.5 bg-zinc-900/70 border-t border-zinc-800/90 text-xs">
+          <div className="hidden lg:flex items-center justify-between gap-3 px-4 py-2.5 bg-black border-t border-zinc-900 text-xs">
             <div className="flex items-center gap-2 min-w-0 text-zinc-300">
               <Film className="w-4 h-4 text-rose-400 shrink-0" />
               <span className="font-medium truncate">
@@ -738,7 +740,7 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
 
         {/* Chat Section */}
         <section className="flex-1 min-h-0 flex flex-col">
-          <div className="hidden lg:flex items-center justify-between px-3.5 py-2.5 bg-zinc-900/60 border-b border-zinc-800/90 shrink-0">
+          <div className="hidden lg:flex items-center justify-between px-3.5 py-2.5 bg-black border-b border-zinc-900 shrink-0">
             <div className="flex items-center gap-2 text-xs font-bold text-zinc-200">
               <MessageSquare className="w-4 h-4 text-rose-400" />
               چت زنده اتاق
