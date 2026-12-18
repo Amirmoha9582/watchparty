@@ -30,6 +30,7 @@ import {
   saveSubtitleSettings,
 } from '../lib/subtitles';
 import { buildInviteLink, formatTime, generateUserId } from '../lib/utils';
+import { APP_VERSION } from '../lib/version';
 import type {
   ChatMessage,
   EmbeddedTrackInfo,
@@ -175,6 +176,10 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
             showNotice(`${payload.actorName} رفت به ${formatTime(payload.currentTime)}`);
           } else if (payload.action === 'sync_state') {
             showNotice(`همگام‌سازی با ${payload.actorName} انجام شد`);
+          } else if (payload.action === 'buffer_wait') {
+            showNotice(`اینترنت ${payload.actorName} ضعیف است — منتظر بارگذاری...`);
+          } else if (payload.action === 'buffer_ready') {
+            showNotice(`اتصال ${payload.actorName} وصل شد — ادامه پخش`);
           }
         },
         onChat: (msg) => {
@@ -240,7 +245,11 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
   }, [config.roomCode, config.role, config.userName, pushSystemMessage, selfId, showNotice]);
 
   const handleLocalPlaybackAction = useCallback(
-    (action: 'play' | 'pause' | 'seek', isPlaying: boolean, currentTime: number) => {
+    (
+      action: 'play' | 'pause' | 'seek' | 'heartbeat' | 'buffer_wait' | 'buffer_ready',
+      isPlaying: boolean,
+      currentTime: number,
+    ) => {
       const payload: PlaybackPayload = {
         action,
         isPlaying,
@@ -553,6 +562,9 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
               <span className="px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/25 text-[10px] font-mono font-bold text-rose-300 shrink-0">
                 {config.roomCode}
               </span>
+              <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-zinc-800/80 text-[9px] font-mono text-zinc-400 shrink-0">
+                {APP_VERSION}
+              </span>
             </div>
 
             <div className="flex items-center gap-1.5 mt-0.5 text-[10px] text-zinc-400">
@@ -670,6 +682,7 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
             <VideoPlayer
               ref={playerRef}
               roomTitle={roomTitle}
+              isHost={config.role === 'host'}
               source={source}
               localObjectUrl={localObjectUrl}
               cues={cues}

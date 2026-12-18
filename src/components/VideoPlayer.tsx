@@ -52,6 +52,7 @@ interface FloatingToast {
 
 interface VideoPlayerProps {
   roomTitle: string;
+  isHost: boolean;
   source: VideoSource | null;
   localObjectUrl: string | null;
   cues: SubtitleCue[];
@@ -62,7 +63,7 @@ interface VideoPlayerProps {
   selfId: string;
   remoteActionNotice: string | null;
   onLocalPlaybackAction: (
-    action: 'play' | 'pause' | 'seek',
+    action: 'play' | 'pause' | 'seek' | 'heartbeat' | 'buffer_wait' | 'buffer_ready',
     isPlaying: boolean,
     currentTime: number,
   ) => void;
@@ -85,6 +86,7 @@ const FIT_MODES: { mode: VideoFitMode; label: string; notice: string }[] = [
 export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function VideoPlayer(
   {
     roomTitle,
+    isHost,
     source,
     localObjectUrl,
     cues,
@@ -114,6 +116,9 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     side: 'center',
   });
   const isSeekingRef = useRef(false);
+  const bufferEmitTimerRef = useRef<number | null>(null);
+  const emittedBufferWaitRef = useRef(false);
+  const pausedByPartnerBufferRef = useRef(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
@@ -405,11 +410,56 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
         const video = videoRef.current;
         if (!video) return;
 
+        if (payload.action === 'buffer_wait') {
+          if (!video.paused) {
+            pausedByPartnerBufferRef.current = true;
+            video.pause();
+            setIsPlaying(false);
+          }
+          return;
+        }
+
+        if (payload.action === 'buffer_ready') {
+          if (pausedByPartnerBufferRef.current) {
+            pausedByPartnerBufferRef.current = false;
+            if (Math.abs(video.currentTime - payload.currentTime) > 1.0) {
+              video.currentTime = payload.currentTime;
+              setCurrentTime(payload.currentTime);
+            }
+            if (payload.isPlaying) {
+              video
+                .play()
+                .then(() => {
+                  setAutoplayBlocked(false);
+                  setIsPlaying(true);
+                })
+                .catch(() => {
+                  setAutoplayBlocked(true);
+                });
+            }
+          }
+          return;
+        }
+
         const elapsedSec = payload.isPlaying
           ? Math.max(0, (Date.now() - payload.sentAt) / 1000)
           : 0;
         const targetTime = payload.currentTime + (elapsedSec < 5 ? elapsedSec : 0);
 
+        if (payload.action === 'heartbeat') {
+          // Silent drift correction only when playing, not buffering, and drift > 2.5s
+          if (
+            !video.paused &&
+            !isSeekingRef.current &&
+            Math.abs(video.currentTime - targetTime) > 2.5
+          ) {
+            video.currentTime = targetTime;
+            setCurrentTime(targetTime);
+          }
+          return;
+        }
+
+        pausedByPartnerBufferRef.current = false;
         const drift = Math.abs(video.currentTime - targetTime);
         if (payload.action === 'seek' || drift > 1.1) {
           video.currentTime = targetTime;
@@ -443,10 +493,51 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     [],
   );
 
+  // Host sends silent drift heartbeat every 10s while actively playing
+  useEffect(() => {
+    if (!isHost || !isPlaying || isBuffering || !resolvedSrc) return;
+    const timer = window.setInterval(() => {
+      const video = videoRef.current;
+      if (!video || video.paused || isSeekingRef.current) return;
+      onLocalPlaybackAction('heartbeat', true, video.currentTime);
+    }, 10_000);
+    return () => clearInterval(timer);
+  }, [isHost, isPlaying, isBuffering, resolvedSrc, onLocalPlaybackAction]);
+
+  const handleBufferStart = () => {
+    setIsBuffering(true);
+    const video = videoRef.current;
+    if (!video || video.paused || isSeekingRef.current || emittedBufferWaitRef.current) return;
+    if (bufferEmitTimerRef.current !== null) clearTimeout(bufferEmitTimerRef.current);
+    bufferEmitTimerRef.current = window.setTimeout(() => {
+      const v = videoRef.current;
+      if (v && !v.paused && !isSeekingRef.current) {
+        emittedBufferWaitRef.current = true;
+        onLocalPlaybackAction('buffer_wait', true, v.currentTime);
+      }
+    }, 1200);
+  };
+
+  const handleBufferEnd = () => {
+    setIsBuffering(false);
+    if (bufferEmitTimerRef.current !== null) {
+      clearTimeout(bufferEmitTimerRef.current);
+      bufferEmitTimerRef.current = null;
+    }
+    if (emittedBufferWaitRef.current) {
+      emittedBufferWaitRef.current = false;
+      const v = videoRef.current;
+      if (v) {
+        onLocalPlaybackAction('buffer_ready', !v.paused, v.currentTime);
+      }
+    }
+  };
+
   const handleTogglePlay = useCallback(() => {
     const video = videoRef.current;
     if (!video || !resolvedSrc) return;
     setAutoplayBlocked(false);
+    pausedByPartnerBufferRef.current = false;
 
     if (video.paused) {
       video
@@ -703,15 +794,19 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
             setCurrentTime(e.currentTarget.currentTime);
           }
         }}
-        onWaiting={() => setIsBuffering(true)}
+        onWaiting={handleBufferStart}
         onSeeking={() => setIsBuffering(true)}
-        onCanPlay={() => setIsBuffering(false)}
+        onCanPlay={handleBufferEnd}
         onPlaying={() => {
-          setIsBuffering(false);
+          handleBufferEnd();
           setIsPlaying(true);
         }}
         onPlay={() => setIsPlaying(true)}
         onPause={() => {
+          if (bufferEmitTimerRef.current !== null) {
+            clearTimeout(bufferEmitTimerRef.current);
+            bufferEmitTimerRef.current = null;
+          }
           setIsBuffering(false);
           setIsPlaying(false);
         }}

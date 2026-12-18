@@ -2,6 +2,7 @@ import { Check, Copy, Film, KeyRound, PlusCircle, RefreshCw, Sparkles, Users } f
 import { useState } from 'react';
 import { isSupabaseConfigured } from '../lib/realtime';
 import { buildInviteLink, generateRoomCode } from '../lib/utils';
+import { APP_VERSION } from '../lib/version';
 import type { Role, RoomJoinConfig } from '../types/room';
 
 interface LobbyProps {
@@ -265,6 +266,10 @@ export function Lobby({
           <div className="rounded-2xl bg-zinc-900/50 border border-zinc-800/70 py-2.5 px-2">
             📝 زیرنویس حرفه‌ای
           </div>
+        </div>
+
+        <div className="text-center text-[10px] font-mono text-zinc-600 pt-1">
+          سینما با هم • {APP_VERSION}
         </div>
       </div>
     </div>

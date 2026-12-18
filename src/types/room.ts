@@ -62,7 +62,7 @@ export interface SubtitleSettings {
 export type VideoFitMode = 'contain' | 'cover' | 'zoom125' | 'zoom150' | 'zoom175';
 
 export interface PlaybackPayload {
-  action: 'play' | 'pause' | 'seek' | 'sync_state';
+  action: 'play' | 'pause' | 'seek' | 'sync_state' | 'heartbeat' | 'buffer_wait' | 'buffer_ready';
   isPlaying: boolean;
   currentTime: number;
   sentAt: number;
