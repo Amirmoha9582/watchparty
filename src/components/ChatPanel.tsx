@@ -85,7 +85,7 @@ export function ChatPanel({
             if (msg.kind === 'system') {
               return (
                 <div key={msg.id} className="flex justify-center py-1">
-                  <span className="px-3 py-1 rounded-full bg-zinc-950 border border-zinc-800/80 text-[11px] text-zinc-400">
+                  <span className="px-3 py-1 rounded-full bg-zinc-950 border border-zinc-800/80 text-[11px] text-zinc-400 text-center">
                     {msg.text}
                   </span>
                 </div>

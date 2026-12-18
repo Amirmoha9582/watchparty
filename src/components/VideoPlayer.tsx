@@ -1056,13 +1056,13 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
           </div>
 
           {/* Action Buttons Row */}
-          <div className="flex items-center justify-between gap-1">
-            {/* Right group in RTL: Play/Pause, -10/+10, Mute */}
-            <div className="flex items-center gap-1 sm:gap-1.5">
+          <div className="flex items-center justify-between gap-1.5">
+            {/* Right group in RTL: Play/Pause, Mute (double-tap video left/right for -10s/+10s) */}
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={handleTogglePlay}
-                className="w-9 h-9 rounded-xl bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center transition active:scale-95"
+                className="w-9 h-9 rounded-xl bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center transition active:scale-95 shrink-0"
                 title={isPlaying ? 'توقف' : 'پخش'}
                 aria-label={isPlaying ? 'توقف' : 'پخش'}
               >
@@ -1075,26 +1075,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
               <button
                 type="button"
-                onClick={() => handleSeekBy(-10)}
-                className="px-2 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-mono text-white transition"
-                title="۱۰ ثانیه عقب"
-              >
-                -10s
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleSeekBy(10)}
-                className="px-2 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-mono text-white transition"
-                title="۱۰ ثانیه جلو"
-              >
-                +10s
-              </button>
-
-              <button
-                type="button"
                 onClick={handleToggleMute}
-                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-100 flex items-center justify-center transition"
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-100 flex items-center justify-center transition shrink-0"
                 title={isMuted ? 'وصل صدا' : 'بی‌صدا'}
                 aria-label={isMuted ? 'وصل صدا' : 'بی‌صدا'}
               >
