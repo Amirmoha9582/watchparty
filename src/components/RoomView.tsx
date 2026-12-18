@@ -350,6 +350,9 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
     if (title) setRoomTitle(title);
     clientRef.current?.sendSource(nextSource);
     pushSystemMessage('فیلم جدید برای هر دو نفر تنظیم شد');
+    if (!url.toLowerCase().includes('.m3u8')) {
+      pushSystemMessage('اگر فیلم زیرنویس داخلی دارد، از بخش «زیرنویس ← استخراج خودکار» فعالش کنید.');
+    }
   };
 
   const handleSelectLocalFile = (file: File) => {
@@ -761,7 +764,9 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
         activeEmbeddedId={activeEmbeddedId}
         extractingLabel={extractingLabel}
         canExtractRemoteMkv={Boolean(
-          source?.mode === 'url' && source.url?.toLowerCase().includes('.mkv'),
+          source?.mode === 'url' &&
+            source.url &&
+            !source.url.toLowerCase().includes('.m3u8'),
         )}
         onSelectEmbeddedTrack={handleSelectEmbeddedTrack}
         onExtractRemoteMkv={handleExtractRemoteMkv}

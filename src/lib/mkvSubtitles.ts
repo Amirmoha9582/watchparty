@@ -620,7 +620,19 @@ export async function extractMkvSubtitlesFromUrl(
   onProgress?: (percent: number) => void,
   signal?: AbortSignal,
 ): Promise<ExtractedSubtitleTrack[]> {
-  const response = await fetch(url, { signal });
+  let response: Response;
+  try {
+    response = await fetch(url, { signal });
+    if (!response.ok || !response.body) {
+      throw new Error('Direct fetch failed');
+    }
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    // Fallback to same-origin Cloudflare Worker CORS/Range proxy
+    const proxyUrl = `/api/proxy?url=${encodeURIComponent(url)}`;
+    response = await fetch(proxyUrl, { signal });
+  }
+
   if (!response.ok || !response.body) {
     throw new Error('Failed to fetch remote MKV stream');
   }

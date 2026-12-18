@@ -69,7 +69,13 @@ export function SubtitleModal({
     setLoadingUrl(true);
     setError('');
     try {
-      const res = await fetch(trimmed);
+      let res: Response;
+      try {
+        res = await fetch(trimmed);
+        if (!res.ok) throw new Error('HTTP error');
+      } catch {
+        res = await fetch(`/api/proxy?url=${encodeURIComponent(trimmed)}`);
+      }
       if (!res.ok) throw new Error('HTTP error');
       const buffer = await res.arrayBuffer();
       const text = decodeSubtitleBuffer(buffer);
@@ -77,7 +83,7 @@ export function SubtitleModal({
       onLoadSubtitleText(name, text);
       setSubUrl('');
     } catch {
-      setError('دریافت لینک زیرنویس ناموفق بود (ممکن است سرور CORS را بسته باشد؛ فایل را دانلود و آپلود کنید).');
+      setError('دریافت لینک زیرنویس ناموفق بود؛ فایل را دانلود و آپلود کنید.');
     } finally {
       setLoadingUrl(false);
     }
@@ -200,7 +206,7 @@ export function SubtitleModal({
                 onClick={onExtractRemoteMkv}
                 className="w-full h-9 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-xs font-semibold text-amber-200 transition"
               >
-                استخراج خودکار زیرنویس از لینک MKV
+                استخراج خودکار زیرنویس از داخل لینک فیلم
               </button>
             ) : null}
           </div>

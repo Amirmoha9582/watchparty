@@ -30,6 +30,26 @@ export function SourceModal({
 
   if (!isOpen) return null;
 
+  const normalizeVideoUrl = (rawUrl: string): string => {
+    try {
+      const parsed = new URL(rawUrl);
+      // Auto-convert @MyDlPlusBot preview page links into direct inline stream links
+      if (
+        parsed.hostname.includes('filemydl.ir') &&
+        parsed.pathname.endsWith('/dl.php') &&
+        parsed.searchParams.has('f') &&
+        !parsed.searchParams.has('raw')
+      ) {
+        parsed.protocol = 'https:';
+        parsed.searchParams.set('raw', '1');
+        return parsed.toString();
+      }
+      return parsed.toString();
+    } catch {
+      return rawUrl;
+    }
+  };
+
   const handleSubmitUrl = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = urlInput.trim();
@@ -48,8 +68,9 @@ export function SourceModal({
       return;
     }
 
+    const finalUrl = normalizeVideoUrl(trimmed);
     setUrlError('');
-    onSelectUrl(trimmed, titleInput.trim());
+    onSelectUrl(finalUrl, titleInput.trim());
     onClose();
   };
 
