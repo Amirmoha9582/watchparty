@@ -6,6 +6,7 @@
   #root {
     height: 100%;
     font-family: 'Vazirmatn', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Tahoma, sans-serif;
+    background-color: #000000;
   }
 
   body {
@@ -43,8 +44,103 @@
   }
 }
 
+@keyframes beamSway {
+  0%, 100% {
+    transform: rotate(-18deg) translateX(0);
+    opacity: 0.34;
+  }
+  50% {
+    transform: rotate(-13deg) translateX(18px);
+    opacity: 0.5;
+  }
+}
+
+@keyframes beamSwayAlt {
+  0%, 100% {
+    transform: rotate(16deg) translateX(0);
+    opacity: 0.2;
+  }
+  50% {
+    transform: rotate(11deg) translateX(-16px);
+    opacity: 0.34;
+  }
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0px) rotate(-1deg);
+  }
+  50% {
+    transform: translateY(-9px) rotate(1.5deg);
+  }
+}
+
+@keyframes floatAlt {
+  0%, 100% {
+    transform: translateY(0px) rotate(2deg);
+  }
+  50% {
+    transform: translateY(-12px) rotate(-2deg);
+  }
+}
+
+@keyframes pulseWave {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes marqueeRtl {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(50%);
+  }
+}
+
+@keyframes shimmerSweep {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+  }
+}
+
 .animate-toast-in {
   animation: fadeSlideIn 0.22s ease-out forwards;
+}
+
+.animate-beam-a {
+  animation: beamSway 9s ease-in-out infinite;
+}
+
+.animate-beam-b {
+  animation: beamSwayAlt 11s ease-in-out infinite;
+}
+
+.animate-float-slow {
+  animation: floatSlow 5.5s ease-in-out infinite;
+}
+
+.animate-float-alt {
+  animation: floatAlt 6.8s ease-in-out infinite;
+}
+
+.animate-pulse-wave {
+  animation: pulseWave 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-marquee-rtl {
+  animation: marqueeRtl 24s linear infinite;
+}
+
+.animate-shimmer {
+  animation: shimmerSweep 4.8s ease-in-out infinite;
 }
 
 /* Safe area helpers for mobile notches */
