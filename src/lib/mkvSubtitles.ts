@@ -507,12 +507,7 @@ class MkvStreamParser {
     };
   }
 
-  finish(): ExtractedSubtitleTrack[] {
-    while (this.stack.length > 0) {
-      const closed = this.stack.pop()!;
-      this.onContainerEnd(closed.id);
-    }
-
+  snapshot(): ExtractedSubtitleTrack[] {
     const byTrack = new Map<number, RawCue[]>();
     for (const cue of this.rawCues) {
       let arr = byTrack.get(cue.trackNumber);
@@ -536,7 +531,10 @@ class MkvStreamParser {
 
       const cues: SubtitleCue[] = rawList.map((item, idx) => {
         const nextStart = idx + 1 < rawList.length ? rawList[idx + 1].startSec : Infinity;
-        const fallbackEnd = Math.min(item.startSec + 4.0, Math.max(item.startSec + 0.8, nextStart - 0.05));
+        const fallbackEnd = Math.min(
+          item.startSec + 4.0,
+          Math.max(item.startSec + 0.8, nextStart - 0.05),
+        );
         const end =
           item.durationSec !== null && item.durationSec > 0
             ? item.startSec + item.durationSec
@@ -559,7 +557,6 @@ class MkvStreamParser {
       });
     }
 
-    // Prioritize Persian tracks first
     results.sort((a, b) => {
       const aFa = isPersianTrack(a) ? 0 : 1;
       const bFa = isPersianTrack(b) ? 0 : 1;
@@ -567,6 +564,15 @@ class MkvStreamParser {
     });
 
     return results;
+  }
+
+  finish(): ExtractedSubtitleTrack[] {
+    while (this.stack.length > 0) {
+      const closed = this.stack.pop()!;
+      this.onContainerEnd(closed.id);
+    }
+
+    return this.snapshot();
   }
 }
 
@@ -615,32 +621,150 @@ export async function extractMkvSubtitlesFromFile(
   return parser.finish();
 }
 
+const REMOTE_RANGE_CHUNK_BYTES = 4 * 1024 * 1024; // 4MB chunks to prevent PHP/Worker mid-stream cutoffs
+const MAX_CHUNK_RETRIES = 3;
+
+function parseTotalSizeFromContentRange(header: string | null): number {
+  if (!header) return 0;
+  const match = header.match(/\/(\d+)\s*$/);
+  return match ? Number(match[1]) : 0;
+}
+
+async function fetchWithProxyFallback(
+  url: string,
+  useProxy: boolean,
+  headers: Record<string, string>,
+  signal?: AbortSignal,
+): Promise<{ response: Response; usedProxy: boolean }> {
+  if (!useProxy) {
+    try {
+      const direct = await fetch(url, { headers, signal });
+      if (direct.ok) {
+        return { response: direct, usedProxy: false };
+      }
+    } catch (err) {
+      if (signal?.aborted) throw err;
+    }
+  }
+
+  const proxyUrl = `/api/proxy?url=${encodeURIComponent(url)}`;
+  const proxied = await fetch(proxyUrl, { headers, signal });
+  if (!proxied.ok) {
+    throw new Error(`HTTP ${proxied.status}`);
+  }
+  return { response: proxied, usedProxy: true };
+}
+
 export async function extractMkvSubtitlesFromUrl(
   url: string,
   onProgress?: (percent: number) => void,
   signal?: AbortSignal,
+  onPartialTracks?: (tracks: ExtractedSubtitleTrack[]) => void,
 ): Promise<ExtractedSubtitleTrack[]> {
-  let response: Response;
-  try {
-    response = await fetch(url, { signal });
-    if (!response.ok || !response.body) {
-      throw new Error('Direct fetch failed');
+  const parser = new MkvStreamParser();
+  let useProxy = false;
+  let offset = 0;
+  let totalSize = 0;
+
+  // First chunk probes Range support, total file size, and CORS/proxy path
+  const firstEnd = REMOTE_RANGE_CHUNK_BYTES - 1;
+  const firstAttempt = await fetchWithProxyFallback(
+    url,
+    useProxy,
+    { Range: `bytes=0-${firstEnd}` },
+    signal,
+  );
+  useProxy = firstAttempt.usedProxy;
+  const firstRes = firstAttempt.response;
+
+  if (firstRes.status === 206) {
+    totalSize = parseTotalSizeFromContentRange(firstRes.headers.get('content-range'));
+    const firstBuf = new Uint8Array(await firstRes.arrayBuffer());
+    parser.feed(firstBuf);
+    offset = firstBuf.byteLength;
+
+    if (onProgress && totalSize > 0) {
+      onProgress(Math.min(100, Math.round((offset / totalSize) * 100)));
     }
-  } catch (err) {
-    if (signal?.aborted) throw err;
-    // Fallback to same-origin Cloudflare Worker CORS/Range proxy
-    const proxyUrl = `/api/proxy?url=${encodeURIComponent(url)}`;
-    response = await fetch(proxyUrl, { signal });
+    if (onPartialTracks) {
+      const partial = parser.snapshot();
+      if (partial.length > 0) onPartialTracks(partial);
+    }
+
+    // Continue fetching exact 4MB Range chunks until entire file is parsed
+    let emptyReads = 0;
+    while (totalSize === 0 || offset < totalSize) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      const rangeEnd =
+        totalSize > 0
+          ? Math.min(totalSize - 1, offset + REMOTE_RANGE_CHUNK_BYTES - 1)
+          : offset + REMOTE_RANGE_CHUNK_BYTES - 1;
+
+      let chunkBytes: Uint8Array | null = null;
+      let lastErr: unknown = null;
+
+      for (let attempt = 1; attempt <= MAX_CHUNK_RETRIES; attempt++) {
+        try {
+          const { response } = await fetchWithProxyFallback(
+            url,
+            useProxy,
+            { Range: `bytes=${offset}-${rangeEnd}` },
+            signal,
+          );
+          if (response.status === 416) {
+            // Reached EOF cleanly
+            totalSize = offset;
+            break;
+          }
+          if (response.status !== 206 && response.status !== 200) {
+            throw new Error(`Unexpected status ${response.status}`);
+          }
+          chunkBytes = new Uint8Array(await response.arrayBuffer());
+          break;
+        } catch (err) {
+          if (signal?.aborted) throw err;
+          lastErr = err;
+          await new Promise<void>((resolve) => setTimeout(resolve, 400 * attempt));
+        }
+      }
+
+      if (totalSize > 0 && offset >= totalSize) break;
+      if (!chunkBytes) {
+        if (lastErr) throw lastErr;
+        break;
+      }
+
+      if (chunkBytes.byteLength === 0) {
+        emptyReads++;
+        if (emptyReads >= 2) break;
+        continue;
+      }
+      emptyReads = 0;
+
+      parser.feed(chunkBytes);
+      offset += chunkBytes.byteLength;
+
+      if (onProgress && totalSize > 0) {
+        onProgress(Math.min(100, Math.round((offset / totalSize) * 100)));
+      }
+      if (onPartialTracks) {
+        const partial = parser.snapshot();
+        if (partial.length > 0) onPartialTracks(partial);
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+
+    return parser.finish();
   }
 
-  if (!response.ok || !response.body) {
+  // Fallback for servers that ignore Range header and return 200 OK full stream
+  if (!firstRes.body) {
     throw new Error('Failed to fetch remote MKV stream');
   }
-
-  const contentLength = Number(response.headers.get('content-length') || '0');
-  const reader = response.body.getReader();
-  const parser = new MkvStreamParser();
+  const contentLength = Number(firstRes.headers.get('content-length') || '0');
+  const reader = firstRes.body.getReader();
   let received = 0;
+  let lastEmitAt = 0;
 
   while (true) {
     const { done, value } = await reader.read();
@@ -650,6 +774,12 @@ export async function extractMkvSubtitlesFromUrl(
       received += value.byteLength;
       if (onProgress && contentLength > 0) {
         onProgress(Math.min(100, Math.round((received / contentLength) * 100)));
+      }
+      const now = Date.now();
+      if (onPartialTracks && now - lastEmitAt > 2000) {
+        lastEmitAt = now;
+        const partial = parser.snapshot();
+        if (partial.length > 0) onPartialTracks(partial);
       }
     }
   }

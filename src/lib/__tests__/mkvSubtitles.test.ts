@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { extractMkvSubtitlesFromBuffer, extractMkvSubtitlesFromFile } from '../mkvSubtitles';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  extractMkvSubtitlesFromBuffer,
+  extractMkvSubtitlesFromFile,
+  extractMkvSubtitlesFromUrl,
+} from '../mkvSubtitles';
 
 function encodeVintSize(value: number): number[] {
   if (value < 0x7f) return [0x80 | value];
@@ -138,5 +142,67 @@ describe('MKV Embedded Subtitle Extractor', () => {
     expect(lastPct).toBe(100);
     expect(tracks).toHaveLength(2);
     expect(tracks[0].cues[0].text).toBe('سلام بر همگی');
+  });
+
+  it('extracts full remote MKV across multiple 206 Range chunks with proxy fallback and retry', async () => {
+    const bytes = buildSampleMkvBytes();
+    const splitPoint = Math.floor(bytes.length / 2);
+    const total = bytes.length;
+    let chunk2Attempts = 0;
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = String(input);
+      // Simulate CORS block on direct URL
+      if (!urlStr.startsWith('/api/proxy?url=')) {
+        throw new TypeError('CORS blocked');
+      }
+
+      const rangeHeader = (init?.headers as Record<string, string> | undefined)?.Range || '';
+      const match = rangeHeader.match(/bytes=(\d+)-/);
+      const start = match ? Number(match[1]) : 0;
+
+      if (start === 0) {
+        const part = new Uint8Array(bytes.subarray(0, splitPoint));
+        return new Response(part, {
+          status: 206,
+          headers: {
+            'Content-Range': `bytes 0-${splitPoint - 1}/${total}`,
+          },
+        });
+      }
+
+      // Fail once on second chunk to verify retry logic
+      chunk2Attempts++;
+      if (chunk2Attempts === 1) {
+        throw new TypeError('Temporary network drop');
+      }
+
+      const part = new Uint8Array(bytes.subarray(start, total));
+      return new Response(part, {
+        status: 206,
+        headers: {
+          'Content-Range': `bytes ${start}-${total - 1}/${total}`,
+        },
+      });
+    });
+
+    vi.stubGlobal('fetch', mockFetch);
+    try {
+      const partialCounts: number[] = [];
+      const tracks = await extractMkvSubtitlesFromUrl(
+        'https://example.com/movie.mkv',
+        undefined,
+        undefined,
+        (partial) => partialCounts.push(partial[0]?.cues.length || 0),
+      );
+
+      expect(chunk2Attempts).toBe(2);
+      expect(tracks).toHaveLength(2);
+      expect(tracks[0].cues[0].text).toBe('سلام بر همگی');
+      expect(tracks[1].cues[0].text).toBe('Hello\nWorld');
+      expect(partialCounts.length).toBeGreaterThan(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

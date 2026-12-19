@@ -412,12 +412,30 @@ export function RoomView({ config, onLeave }: RoomViewProps) {
         source.url,
         (pct) => setExtractingLabel(`استخراج زیرنویس... ${pct}%`),
         controller.signal,
+        (partialTracks) => {
+          if (partialTracks.length === 0) return;
+          const first = partialTracks[0];
+          const label =
+            first.name || (first.language !== 'und' ? first.language : `مسیر ${first.trackNumber}`);
+          setMkvTracks(partialTracks);
+          setActiveEmbeddedId(`mkv-${first.trackNumber}`);
+          setSelectedNativeTrackIndex(null);
+          setCues(first.cues);
+          setSubtitlePayload({
+            fileName: `${label} (در حال بارگذاری...)`,
+            rawText: first.rawSrt,
+            updatedAt: Date.now(),
+          });
+          setSubtitleSettings((prev) => (prev.enabled ? prev : { ...prev, enabled: true }));
+        },
       );
       setExtractingLabel(null);
       applyExtractedMkvTracks(tracks);
-    } catch {
+    } catch (err) {
+      if (controller.signal.aborted) return;
       setExtractingLabel(null);
-      pushSystemMessage('استخراج خودکار از لینک MKV ممکن نشد (محدودیت CORS سرور)؛ فایل .srt را جداگانه وارد کنید.');
+      console.error('MKV extraction error:', err);
+      pushSystemMessage('استخراج کامل زیرنویس از لینک MKV قطع شد؛ دوباره امتحان کنید یا فایل .srt بدهید.');
     }
   };
 
