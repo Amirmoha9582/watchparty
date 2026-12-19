@@ -621,7 +621,8 @@ export async function extractMkvSubtitlesFromFile(
   return parser.finish();
 }
 
-const REMOTE_RANGE_CHUNK_BYTES = 4 * 1024 * 1024; // 4MB chunks to prevent PHP/Worker mid-stream cutoffs
+const REMOTE_RANGE_CHUNK_BYTES = 8 * 1024 * 1024; // 8MB chunks for fewer HTTP/PHP handshakes
+const REMOTE_CONCURRENCY = 4; // Download up to 4 chunks in parallel, feed strictly in order
 const MAX_CHUNK_RETRIES = 3;
 
 function parseTotalSizeFromContentRange(header: string | null): number {
@@ -655,6 +656,38 @@ async function fetchWithProxyFallback(
   return { response: proxied, usedProxy: true };
 }
 
+async function fetchRangeChunkWithRetry(
+  url: string,
+  useProxy: boolean,
+  start: number,
+  end: number,
+  signal?: AbortSignal,
+): Promise<{ bytes: Uint8Array; eof: boolean }> {
+  let lastErr: unknown = null;
+  for (let attempt = 1; attempt <= MAX_CHUNK_RETRIES; attempt++) {
+    try {
+      const { response } = await fetchWithProxyFallback(
+        url,
+        useProxy,
+        { Range: `bytes=${start}-${end}` },
+        signal,
+      );
+      if (response.status === 416) {
+        return { bytes: new Uint8Array(0), eof: true };
+      }
+      if (response.status !== 206 && response.status !== 200) {
+        throw new Error(`Unexpected status ${response.status}`);
+      }
+      return { bytes: new Uint8Array(await response.arrayBuffer()), eof: false };
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      lastErr = err;
+      await new Promise<void>((resolve) => setTimeout(resolve, 350 * attempt));
+    }
+  }
+  throw lastErr ?? new Error('Chunk download failed');
+}
+
 export async function extractMkvSubtitlesFromUrl(
   url: string,
   onProgress?: (percent: number) => void,
@@ -663,8 +696,6 @@ export async function extractMkvSubtitlesFromUrl(
 ): Promise<ExtractedSubtitleTrack[]> {
   const parser = new MkvStreamParser();
   let useProxy = false;
-  let offset = 0;
-  let totalSize = 0;
 
   // First chunk probes Range support, total file size, and CORS/proxy path
   const firstEnd = REMOTE_RANGE_CHUNK_BYTES - 1;
@@ -678,80 +709,90 @@ export async function extractMkvSubtitlesFromUrl(
   const firstRes = firstAttempt.response;
 
   if (firstRes.status === 206) {
-    totalSize = parseTotalSizeFromContentRange(firstRes.headers.get('content-range'));
+    const totalSize = parseTotalSizeFromContentRange(firstRes.headers.get('content-range'));
     const firstBuf = new Uint8Array(await firstRes.arrayBuffer());
     parser.feed(firstBuf);
-    offset = firstBuf.byteLength;
+    let fedBytes = firstBuf.byteLength;
 
     if (onProgress && totalSize > 0) {
-      onProgress(Math.min(100, Math.round((offset / totalSize) * 100)));
+      onProgress(Math.min(100, Math.round((fedBytes / totalSize) * 100)));
     }
     if (onPartialTracks) {
       const partial = parser.snapshot();
       if (partial.length > 0) onPartialTracks(partial);
     }
 
-    // Continue fetching exact 4MB Range chunks until entire file is parsed
-    let emptyReads = 0;
-    while (totalSize === 0 || offset < totalSize) {
-      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-      const rangeEnd =
-        totalSize > 0
-          ? Math.min(totalSize - 1, offset + REMOTE_RANGE_CHUNK_BYTES - 1)
-          : offset + REMOTE_RANGE_CHUNK_BYTES - 1;
+    if (totalSize > 0 && fedBytes < totalSize) {
+      // Build ordered chunk descriptors for the remainder of the file
+      const ranges: { index: number; start: number; end: number }[] = [];
+      let cursor = fedBytes;
+      let idx = 0;
+      while (cursor < totalSize) {
+        const end = Math.min(totalSize - 1, cursor + REMOTE_RANGE_CHUNK_BYTES - 1);
+        ranges.push({ index: idx++, start: cursor, end });
+        cursor = end + 1;
+      }
 
-      let chunkBytes: Uint8Array | null = null;
-      let lastErr: unknown = null;
+      const completed = new Map<number, Uint8Array>();
+      let nextToSchedule = 0;
+      let nextToFeed = 0;
+      let failedError: unknown = null;
 
-      for (let attempt = 1; attempt <= MAX_CHUNK_RETRIES; attempt++) {
-        try {
-          const { response } = await fetchWithProxyFallback(
-            url,
-            useProxy,
-            { Range: `bytes=${offset}-${rangeEnd}` },
-            signal,
-          );
-          if (response.status === 416) {
-            // Reached EOF cleanly
-            totalSize = offset;
+      const drainCompleted = () => {
+        let fedAny = false;
+        while (completed.has(nextToFeed)) {
+          const data = completed.get(nextToFeed)!;
+          completed.delete(nextToFeed);
+          nextToFeed++;
+          if (data.byteLength > 0) {
+            parser.feed(data);
+            fedBytes += data.byteLength;
+            fedAny = true;
+          }
+        }
+        if (fedAny) {
+          if (onProgress) {
+            onProgress(Math.min(100, Math.round((fedBytes / totalSize) * 100)));
+          }
+          if (onPartialTracks) {
+            const partial = parser.snapshot();
+            if (partial.length > 0) onPartialTracks(partial);
+          }
+        }
+      };
+
+      const workerCount = Math.min(REMOTE_CONCURRENCY, ranges.length);
+      const workers = Array.from({ length: workerCount }, async () => {
+        while (!failedError) {
+          if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+          // Keep memory bounded if an earlier chunk is retrying
+          while (!failedError && nextToSchedule - nextToFeed >= REMOTE_CONCURRENCY + 2) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 60));
+            if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+          }
+          if (failedError || nextToSchedule >= ranges.length) break;
+
+          const item = ranges[nextToSchedule++];
+          try {
+            const result = await fetchRangeChunkWithRetry(
+              url,
+              useProxy,
+              item.start,
+              item.end,
+              signal,
+            );
+            completed.set(item.index, result.eof ? new Uint8Array(0) : result.bytes);
+            drainCompleted();
+          } catch (err) {
+            failedError = err;
             break;
           }
-          if (response.status !== 206 && response.status !== 200) {
-            throw new Error(`Unexpected status ${response.status}`);
-          }
-          chunkBytes = new Uint8Array(await response.arrayBuffer());
-          break;
-        } catch (err) {
-          if (signal?.aborted) throw err;
-          lastErr = err;
-          await new Promise<void>((resolve) => setTimeout(resolve, 400 * attempt));
         }
-      }
+      });
 
-      if (totalSize > 0 && offset >= totalSize) break;
-      if (!chunkBytes) {
-        if (lastErr) throw lastErr;
-        break;
-      }
-
-      if (chunkBytes.byteLength === 0) {
-        emptyReads++;
-        if (emptyReads >= 2) break;
-        continue;
-      }
-      emptyReads = 0;
-
-      parser.feed(chunkBytes);
-      offset += chunkBytes.byteLength;
-
-      if (onProgress && totalSize > 0) {
-        onProgress(Math.min(100, Math.round((offset / totalSize) * 100)));
-      }
-      if (onPartialTracks) {
-        const partial = parser.snapshot();
-        if (partial.length > 0) onPartialTracks(partial);
-      }
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      await Promise.all(workers);
+      if (failedError) throw failedError;
+      drainCompleted();
     }
 
     return parser.finish();
